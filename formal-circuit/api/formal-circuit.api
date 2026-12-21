@@ -15,6 +15,7 @@ public final class es/wiyarmir/circuit/CircuitModelChecker {
 public final class es/wiyarmir/circuit/CircuitModelChecker$Builder {
 	public static final field $stable I
 	public fun <init> (Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;)V
+	public fun <init> (Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;)V
 	public final fun action (Ljava/lang/String;ILkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function3;)Les/wiyarmir/circuit/CircuitModelChecker$Builder;
 	public final fun action (Ljava/lang/String;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function3;)Les/wiyarmir/circuit/CircuitModelChecker$Builder;
 	public static synthetic fun action$default (Les/wiyarmir/circuit/CircuitModelChecker$Builder;Ljava/lang/String;ILkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function3;ILjava/lang/Object;)Les/wiyarmir/circuit/CircuitModelChecker$Builder;
@@ -39,6 +40,7 @@ public final class es/wiyarmir/circuit/CircuitModelChecker$Builder {
 
 public final class es/wiyarmir/circuit/CircuitModelChecker$Companion {
 	public final fun forPresenter (Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;)Les/wiyarmir/circuit/CircuitModelChecker$Builder;
+	public final fun forPresenterWithDispatcher (Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;)Les/wiyarmir/circuit/CircuitModelChecker$Builder;
 }
 
 public abstract interface class es/wiyarmir/circuit/CoreCheckResult {
