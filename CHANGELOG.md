@@ -14,6 +14,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Expanded `:formal-circuit-tla`: typed `TlaValue` ADT (`Str`, `Bool`, `Num`, `Seq`, `Set`, `Record`) + `tlaRecord`, `TlcResult.toEither()` / `assertPassed()`, `TraceConformanceResult.toEither()` / `assertAccepted()`, `TlcRunner.validateRecords`, and `recordCoreTrace` bridging Arrow `Raise` reducers directly to TLC trace conformance.
 - `CircuitModelChecker.Builder.leaveScreen(label, onLeave)` overload so tests can mark disposal in `Env` without wrapping presenters in `DisposableEffect`.
 - Bundled public TLA+ contracts (`CircuitPresenterContract`, `SingleFlightContract`) staged automatically onto TLC's `-DTLA-Library` path, plus 3-part Arrow `Either` contract verdicts (`verifyContract` / `evaluateContractVerdict` checking `pristine`, `fault`, and reachability `witness`, inspired by `@0no-co/react-tla`).
+- Bounded rewrite equivalence checker (`checkEquivalence` + `EquivalenceResult` with `toEither()` / `assertEquivalent()`) comparing two Arrow `Raise` reducers across all reachable `(RefState, CandState)` pairs.
+- Bundled agent skill at `skills/formal-circuit/SKILL.md`.
 
 ## [0.1.0] - 2026-12-21
 

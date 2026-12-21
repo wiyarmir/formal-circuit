@@ -145,6 +145,72 @@ public final class es/wiyarmir/circuit/DeferredCall {
 	public final fun succeed (Ljava/lang/Object;)Z
 }
 
+public final class es/wiyarmir/circuit/EquivalenceKt {
+	public static final fun checkEquivalence-bkPiSVE (Ljava/lang/Object;Ljava/lang/Object;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;IIJ)Les/wiyarmir/circuit/EquivalenceResult;
+	public static synthetic fun checkEquivalence-bkPiSVE$default (Ljava/lang/Object;Ljava/lang/Object;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;IIJILjava/lang/Object;)Les/wiyarmir/circuit/EquivalenceResult;
+}
+
+public abstract interface class es/wiyarmir/circuit/EquivalenceResult {
+	public fun assertEquivalent ()Les/wiyarmir/circuit/EquivalenceResult$Equivalent;
+	public abstract fun getDurationMs ()J
+	public abstract fun getStatePairsExplored ()I
+	public abstract fun getTransitionsExplored ()I
+	public fun toEither ()Larrow/core/Either;
+}
+
+public final class es/wiyarmir/circuit/EquivalenceResult$DefaultImpls {
+	public static fun assertEquivalent (Les/wiyarmir/circuit/EquivalenceResult;)Les/wiyarmir/circuit/EquivalenceResult$Equivalent;
+	public static fun toEither (Les/wiyarmir/circuit/EquivalenceResult;)Larrow/core/Either;
+}
+
+public final class es/wiyarmir/circuit/EquivalenceResult$Diverged : es/wiyarmir/circuit/EquivalenceResult$NotEquivalent {
+	public static final field $stable I
+	public fun <init> (Ljava/util/List;Ljava/lang/Object;Les/wiyarmir/circuit/ObservedStep;Les/wiyarmir/circuit/ObservedStep;Ljava/lang/Object;Ljava/lang/Object;IIJ)V
+	public fun assertEquivalent ()Les/wiyarmir/circuit/EquivalenceResult$Equivalent;
+	public final fun getCandidateInitial ()Ljava/lang/Object;
+	public final fun getCandidateStep ()Les/wiyarmir/circuit/ObservedStep;
+	public final fun getDivergingInput ()Ljava/lang/Object;
+	public fun getDurationMs ()J
+	public final fun getReferenceInitial ()Ljava/lang/Object;
+	public final fun getReferenceStep ()Les/wiyarmir/circuit/ObservedStep;
+	public fun getStatePairsExplored ()I
+	public final fun getTrace ()Ljava/util/List;
+	public fun getTransitionsExplored ()I
+	public fun toEither ()Larrow/core/Either;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class es/wiyarmir/circuit/EquivalenceResult$Equivalent : es/wiyarmir/circuit/EquivalenceResult {
+	public static final field $stable I
+	public fun <init> (IIJ)V
+	public fun assertEquivalent ()Les/wiyarmir/circuit/EquivalenceResult$Equivalent;
+	public fun getDurationMs ()J
+	public fun getStatePairsExplored ()I
+	public fun getTransitionsExplored ()I
+	public fun toEither ()Larrow/core/Either;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class es/wiyarmir/circuit/EquivalenceResult$Inconclusive : es/wiyarmir/circuit/EquivalenceResult$NotEquivalent {
+	public static final field $stable I
+	public fun <init> (Ljava/lang/String;IIJ)V
+	public fun assertEquivalent ()Les/wiyarmir/circuit/EquivalenceResult$Equivalent;
+	public fun getDurationMs ()J
+	public final fun getReason ()Ljava/lang/String;
+	public fun getStatePairsExplored ()I
+	public fun getTransitionsExplored ()I
+	public fun toEither ()Larrow/core/Either;
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class es/wiyarmir/circuit/EquivalenceResult$NotEquivalent : es/wiyarmir/circuit/EquivalenceResult {
+}
+
+public final class es/wiyarmir/circuit/EquivalenceResult$NotEquivalent$DefaultImpls {
+	public static fun assertEquivalent (Les/wiyarmir/circuit/EquivalenceResult$NotEquivalent;)Les/wiyarmir/circuit/EquivalenceResult$Equivalent;
+	public static fun toEither (Les/wiyarmir/circuit/EquivalenceResult$NotEquivalent;)Larrow/core/Either;
+}
+
 public final class es/wiyarmir/circuit/ExplorationResult {
 	public static final field $stable I
 	public fun <init> (IIIJLes/wiyarmir/circuit/Failure;I)V
@@ -170,6 +236,18 @@ public final class es/wiyarmir/circuit/Failure {
 	public final fun getTrace ()Ljava/util/List;
 	public final fun replayTest (Ljava/lang/String;)Ljava/lang/String;
 	public static synthetic fun replayTest$default (Les/wiyarmir/circuit/Failure;Ljava/lang/String;ILjava/lang/Object;)Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class es/wiyarmir/circuit/ObservedStep {
+	public static final field $stable I
+	public fun <init> (Larrow/core/Either;)V
+	public final fun component1 ()Larrow/core/Either;
+	public final fun copy (Larrow/core/Either;)Les/wiyarmir/circuit/ObservedStep;
+	public static synthetic fun copy$default (Les/wiyarmir/circuit/ObservedStep;Larrow/core/Either;ILjava/lang/Object;)Les/wiyarmir/circuit/ObservedStep;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getOutcome ()Larrow/core/Either;
+	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
 
