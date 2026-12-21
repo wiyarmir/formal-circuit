@@ -24,7 +24,9 @@ internal fun <S> exploreBreadthFirst(n: Int, run: (prefix: List<Int>, full: Bool
       states += seen
       if (failure != null) return ExplorationResult(runs, complete, states, elapsed(start), failure)
       if (k == n) complete++
-      (0 until n).filterNot { it in prefix }.forEach { next += prefix + it }
+      for (i in 0 until n) {
+        if (i !in prefix) next += prefix + i
+      }
     }
     frontier = next
   }

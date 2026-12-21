@@ -1,0 +1,55 @@
+style:
+  MaxLineLength:
+    maxLineLength: 140
+  MagicNumber:
+    active: false
+  ReturnCount:
+    active: false
+  ThrowsCount:
+    active: false
+  UnusedParameter:
+    active: false
+
+exceptions:
+  TooGenericExceptionCaught:
+    active: false
+
+complexity:
+  CyclomaticComplexMethod:
+    active: false
+  LongMethod:
+    active: false
+  LongParameterList:
+    active: false
+  NestedBlockDepth:
+    active: false
+
+ktlint:
+  MaximumLineLength:
+    maxLineLength: 140
+  ClassSignature:
+    active: false
+  Indentation:
+    indentSize: 2
+  FunctionSignature:
+    active: false
+  ArgumentListWrapping:
+    active: false
+  ParameterListWrapping:
+    active: false
+  TrailingCommaOnCallSite:
+    active: false
+  TrailingCommaOnDeclarationSite:
+    active: false
+  MultiLineIfElse:
+    active: false
+  Wrapping:
+    active: false
+  ChainMethodContinuation:
+    active: false
+  StatementWrapping:
+    active: false
+  IfElseBracing:
+    active: false
+  NoEmptyClassBody:
+    active: false

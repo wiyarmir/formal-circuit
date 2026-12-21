@@ -63,6 +63,7 @@ class LogoutRefreshTest {
               env.sdk.refresh { c.resume(it) }
             }
           }
+
           Event.SignOut -> {
             refresh?.cancel()
             env.sdk.stored = null

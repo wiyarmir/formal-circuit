@@ -47,7 +47,9 @@ class CheckerBehaviourTest {
     val result = CircuitModelChecker.forPresenter(::Env, ::Counter)
       .action("Tap") { _, s -> s.sink() }
       .invariant("effect only while counting") { env, s -> check(s.n != 1 || env.effect == 1) }
-      .eventually("saw the middle state") { _, history -> assertEquals(listOf(0, 1, 2), history.map { it.n }.distinct()) }
+      .eventually("saw the middle state") { _, history ->
+        assertEquals(listOf(0, 1, 2), history.map { it.n }.distinct())
+      }
       .build().check()
     assertEquals(null, result.failure, result.failure?.toString())
   }

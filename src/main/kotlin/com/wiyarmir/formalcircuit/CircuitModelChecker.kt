@@ -1,20 +1,19 @@
 package com.wiyarmir.formalcircuit
 
-import androidx.compose.runtime.snapshots.Snapshot
 import app.cash.molecule.RecompositionMode
 import app.cash.molecule.launchMolecule
 import com.slack.circuit.runtime.CircuitUiState
 import com.slack.circuit.runtime.presenter.Presenter
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Delay
 import kotlinx.coroutines.DisposableHandle
 import kotlinx.coroutines.InternalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonDisposableHandle
 import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -26,45 +25,81 @@ import kotlin.time.Duration.Companion.seconds
  * One step the checker may take. [run] gets the per-path environment and the latest state, and can emit
  * to a fake flow, complete a fake suspend call, or call the state's event sink.
  */
-class Action<Env, S : CircuitUiState>(
-  val label: String,
-  val run: suspend (env: Env, state: S) -> Unit,
+public class Action<Env, S : CircuitUiState> internal constructor(
+  /** Human-readable name shown in counterexample traces and passed to `replay`. */
+  public val label: String,
+  /** The step body executed against the fresh [Env] and latest [CircuitUiState]. */
+  public val run: suspend (env: Env, state: S) -> Unit,
   internal val leavesScreen: Boolean = false,
-)
-
-class Failure<S>(
-  /** Shortest action sequence found that breaks a property. */
-  val trace: List<String>,
-  val property: String,
-  val lastState: S?,
-  val cause: Throwable,
 ) {
-  /** A JUnit test body that replays [trace]. */
-  fun replayTest(checkerExpr: String = "checker"): String =
-    "@Test fun replay() = $checkerExpr.replay(${trace.joinToString { "\"$it\"" }})"
-
-  override fun toString() = "'$property' violated after ${trace.ifEmpty { listOf("<start>") }.joinToString(" → ")}: " +
-    "${((cause as? PropertyViolation)?.cause ?: cause).message}\nlast state: $lastState\n${replayTest()}"
+  /** Creates a user-declared action with [label] and [run]. */
+  public constructor(
+    label: String,
+    run: suspend (env: Env, state: S) -> Unit,
+  ) : this(label, run, leavesScreen = false)
 }
 
-class ExplorationResult<S>(
-  val runs: Int,
-  val completeOrderings: Int,
-  val statesSeen: Int,
-  val durationMs: Long,
-  val failure: Failure<S>?,
-)
+/**
+ * A property violation discovered during exploration.
+ *
+ * @property trace Shortest action sequence found that breaks [property].
+ * @property property Name of the invariant, eventuality, or runtime check that failed.
+ * @property lastState The state at which the violation occurred, or `null` if none was emitted yet.
+ * @property cause Underlying exception or [PropertyViolation].
+ */
+public class Failure<S>(
+  public val trace: List<String>,
+  public val property: String,
+  public val lastState: S?,
+  public val cause: Throwable,
+) {
+  /** Formats a one-line JUnit test body that replays [trace]. */
+  public fun replayTest(checkerExpr: String = "checker"): String =
+    "@Test fun replay() = $checkerExpr.replay(${trace.joinToString { "\"$it\"" }})"
 
-class PropertyViolation(val property: String, cause: Throwable) :
-  AssertionError("'$property' violated: ${cause.message}", cause)
+  override fun toString(): String =
+    "'$property' violated after ${trace.ifEmpty { listOf("<start>") }.joinToString(" → ")}: " +
+      "${((cause as? PropertyViolation)?.cause ?: cause).message}\nlast state: $lastState\n${replayTest()}"
+}
 
 /**
- * Runs a real Circuit presenter under Molecule on a [StepDispatcher] and explores every ordering of
- * the given actions, checking invariants on every state and after every step.
+ * Summary of a bounded exploration run.
  *
- * Each run builds a fresh environment and presenter, so runs share nothing.
+ * A `null` [failure] means no ordering of the declared actions broke a property under the checker's FIFO
+ * dispatcher; it proves nothing beyond that bound.
+ *
+ * @property runs Total prefix and full runs executed.
+ * @property completeOrderings Number of full-length action permutations that completed without violation.
+ * @property statesSeen Total states emitted across all runs.
+ * @property durationMs Wall-clock time spent in milliseconds.
+ * @property failure The shortest failing trace found, or `null` if all explored runs passed.
  */
-class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
+public class ExplorationResult<S>(
+  public val runs: Int,
+  public val completeOrderings: Int,
+  public val statesSeen: Int,
+  public val durationMs: Long,
+  public val failure: Failure<S>?,
+)
+
+/**
+ * Thrown when a declared invariant, eventuality, or settling check fails.
+ *
+ * @property property Name of the property that failed.
+ */
+public class PropertyViolation(
+  public val property: String,
+  cause: Throwable,
+) : AssertionError("'$property' violated: ${cause.message}", cause)
+
+/**
+ * Bounded model checker for real Slack Circuit presenters.
+ *
+ * Runs the presenter under Molecule (`RecompositionMode.Immediate`) on a single-threaded stepped dispatcher,
+ * explores every ordering of declared actions breadth-first, and checks invariants on each emitted state and
+ * after every step. Each run builds a fresh [Env] and [Presenter], so runs share nothing.
+ */
+public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
   private val env: () -> Env,
   private val presenter: (Env) -> Presenter<S>,
   private val actions: List<Action<Env, S>>,
@@ -72,7 +107,8 @@ class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
   private val eventually: List<Pair<String, (Env, List<S>) -> Unit>>,
   private val timeout: Duration,
 ) {
-  class Builder<Env, S : CircuitUiState>(
+  /** Builder for [CircuitModelChecker]. */
+  public class Builder<Env, S : CircuitUiState>(
     private val env: () -> Env,
     private val presenter: (Env) -> Presenter<S>,
   ) {
@@ -81,39 +117,47 @@ class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
     private val eventually = mutableListOf<Pair<String, (Env, List<S>) -> Unit>>()
     private var timeout = 10.seconds
 
-    fun action(label: String, run: suspend (env: Env, state: S) -> Unit) = apply {
+    /** Registers a step to include in every explored ordering. Labels must be unique. */
+    public fun action(label: String, run: suspend (env: Env, state: S) -> Unit): Builder<Env, S> = apply {
       require(actions.none { it.label == label }) { "duplicate action label $label" }
       actions += Action(label, run)
     }
 
-    /** Checked on every emitted state and after every action (for side effects recorded in [Env]). */
-    fun invariant(name: String, check: (env: Env, state: S) -> Unit) = apply { invariants += name to check }
+    /** Registers a safety invariant checked on every emitted state and after every action. */
+    public fun invariant(name: String, check: (env: Env, state: S) -> Unit): Builder<Env, S> = apply {
+      invariants += name to check
+    }
 
-    /** Checked once all actions have run and the presenter has settled (see `settle`). */
-    fun eventually(name: String, check: (env: Env, history: List<S>) -> Unit) = apply { eventually += name to check }
+    /** Registers an end-of-run property checked once all actions have run and the presenter has settled. */
+    public fun eventually(name: String, check: (env: Env, history: List<S>) -> Unit): Builder<Env, S> = apply {
+      eventually += name to check
+    }
 
     /** Adds an action that disposes the presenter, as navigating away does. Later actions still run. */
-    fun leaveScreen(label: String = "LeaveScreen") = apply {
+    public fun leaveScreen(label: String = "LeaveScreen"): Builder<Env, S> = apply {
       require(actions.none { it.label == label }) { "duplicate action label $label" }
       actions += Action(label, { _, _ -> }, leavesScreen = true)
     }
 
-    fun timeout(duration: Duration) = apply { timeout = duration }
+    /** Sets the per-action timeout. Defaults to 10 seconds. */
+    public fun timeout(duration: Duration): Builder<Env, S> = apply { timeout = duration }
 
-    fun build() = CircuitModelChecker(env, presenter, actions.toList(), invariants.toList(), eventually.toList(), timeout)
+    /** Builds an immutable [CircuitModelChecker]. */
+    public fun build(): CircuitModelChecker<Env, S> =
+      CircuitModelChecker(env, presenter, actions.toList(), invariants.toList(), eventually.toList(), timeout)
   }
 
   /**
-   * Breadth-first over action prefixes: every k-length ordering is run before any (k+1)-length one, so
-   * the first failure is a shortest one. Total runs are the sum of n!/(n-k)!, about e·n!.
+   * Explores action prefixes breadth-first: every k-length ordering runs before any (k+1)-length one, so
+   * the first failure has the fewest actions. Total runs are the sum of n!/(n-k)!, about e·n!.
    */
-  fun check(): ExplorationResult<S> = exploreBreadthFirst(actions.size) { prefix, full ->
+  public fun check(): ExplorationResult<S> = exploreBreadthFirst(actions.size) { prefix, full ->
     val outcome = run(prefix.map { actions[it] }, checkEventually = full)
     outcome.history.size to outcome.failure
   }
 
   /** Runs exactly [labels] in order and throws the first violation. */
-  fun replay(vararg labels: String) {
+  public fun replay(vararg labels: String) {
     val steps = labels.map { l -> actions.single { it.label == l } }
     run(steps, checkEventually = steps.size == actions.size).failure?.let { throw it.cause }
   }
@@ -133,9 +177,12 @@ class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
     // The presenter and everything it launches run on [dispatcher], one task at a time, on this thread.
     var violation: Throwable? = null
     val screen = Job()
-    val scope = CoroutineScope(dispatcher + screen + CoroutineExceptionHandler { _, t -> if (violation == null) violation = t })
+    val scope = CoroutineScope(
+      dispatcher + screen + CoroutineExceptionHandler { _, t -> if (violation == null) violation = t },
+    )
     try {
       val e = env()
+
       // States are checked as they are emitted, against Env as it is at that moment.
       fun checkAll(s: S) = invariants.forEach { (name, c) -> guard(name) { c(e, s) } }
       fun settleAndCheck() {
@@ -175,9 +222,12 @@ class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
     throw PropertyViolation("action '${step.label}' completes without waiting on the presenter", t)
   }
 
-  companion object {
-    fun <Env, S : CircuitUiState> forPresenter(env: () -> Env, presenter: (Env) -> Presenter<S>) =
-      Builder(env, presenter)
+  public companion object {
+    /** Starts building a checker for a Circuit [Presenter] paired with a fresh per-run [Env]. */
+    public fun <Env, S : CircuitUiState> forPresenter(
+      env: () -> Env,
+      presenter: (Env) -> Presenter<S>,
+    ): Builder<Env, S> = Builder(env, presenter)
   }
 }
 
