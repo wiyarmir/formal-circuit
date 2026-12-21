@@ -29,6 +29,7 @@ public final class es/wiyarmir/circuit/CircuitModelChecker$Builder {
 	public final fun leaveScreen (Ljava/lang/String;Lkotlin/jvm/functions/Function1;)Les/wiyarmir/circuit/CircuitModelChecker$Builder;
 	public static synthetic fun leaveScreen$default (Les/wiyarmir/circuit/CircuitModelChecker$Builder;Ljava/lang/String;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Les/wiyarmir/circuit/CircuitModelChecker$Builder;
 	public final fun maxRuns (I)Les/wiyarmir/circuit/CircuitModelChecker$Builder;
+	public final fun provideLocals (Lkotlin/jvm/functions/Function1;)Les/wiyarmir/circuit/CircuitModelChecker$Builder;
 	public final fun recreateScreen (Ljava/lang/String;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;)Les/wiyarmir/circuit/CircuitModelChecker$Builder;
 	public static synthetic fun recreateScreen$default (Les/wiyarmir/circuit/CircuitModelChecker$Builder;Ljava/lang/String;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;ILjava/lang/Object;)Les/wiyarmir/circuit/CircuitModelChecker$Builder;
 	public final fun refines (Les/wiyarmir/circuit/CoreModelChecker;Ljava/lang/String;Lkotlin/jvm/functions/Function2;)Les/wiyarmir/circuit/CircuitModelChecker$Builder;

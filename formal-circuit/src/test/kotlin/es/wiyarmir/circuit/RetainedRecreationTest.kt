@@ -2,6 +2,7 @@ package es.wiyarmir.circuit
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -135,6 +136,41 @@ class RetainedRecreationTest {
         assertEquals(0, env.mountsAfterLeave)
       }
       .cover("remounted when RecreateScreen ran before LeaveScreen") { env, _ -> env.mounts == 2 }
+      .build()
+      .check()
+      .assertPassed()
+  }
+
+  private val localTenant = compositionLocalOf { "default" }
+
+  @Test
+  fun `provideLocals supplies custom CompositionLocals across mount and recreateScreen`() {
+    class Env {
+      val tenant = "acme"
+      var providerCalls = 0
+      val seen = mutableListOf<String>()
+    }
+
+    CircuitModelChecker.forPresenter(::Env) { env ->
+      object : Presenter<SubmitState> {
+        @Composable
+        override fun present(): SubmitState {
+          val tenant = localTenant.current
+          LaunchedEffect(tenant) { env.seen += tenant }
+          return SubmitState(tenant == "acme") {}
+        }
+      }
+    }
+      .provideLocals {
+        it.providerCalls++
+        listOf(localTenant provides it.tenant)
+      }
+      .recreateScreen()
+      .invariant("presenter sees provided CompositionLocal and provider runs once per run") { env, s ->
+        assertTrue(s.inFlight)
+        assertEquals(1, env.providerCalls)
+      }
+      .cover("saw tenant across recreation") { env, _ -> env.seen == listOf("acme", "acme") }
       .build()
       .check()
       .assertPassed()

@@ -1,6 +1,7 @@
 package es.wiyarmir.circuit
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.ProvidedValue
 import app.cash.molecule.RecompositionMode
 import app.cash.molecule.launchMolecule
 import arrow.core.Either
@@ -206,6 +207,7 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
   private val eventually: List<Pair<String, (Env, List<S>) -> Unit>>,
   private val coverageGoals: List<Pair<String, (Env, S) -> Boolean>>,
   private val refinements: List<Refinement<Env, S, *>>,
+  private val localProviders: List<(Env) -> List<ProvidedValue<*>>>,
   private val timeout: Duration,
   private val fingerprint: ((Env, S?) -> Any?)?,
   private val maxRuns: Int?,
@@ -243,6 +245,7 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
     private val eventually = mutableListOf<Pair<String, (Env, List<S>) -> Unit>>()
     private val coverageGoals = mutableListOf<Pair<String, (Env, S) -> Boolean>>()
     private val refinements = mutableListOf<Refinement<Env, S, *>>()
+    private val localProviders = mutableListOf<(Env) -> List<ProvidedValue<*>>>()
     private var timeout = 10.seconds
     private var fingerprint: ((Env, S?) -> Any?)? = null
     private var maxRuns: Int? = null
@@ -381,6 +384,17 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
       refinements += Refinement(name, spec, project)
     }
 
+    /**
+     * Provides extra Compose [ProvidedValue]s (such as `LocalLifecycleOwner` or app-specific
+     * `CompositionLocal`s) to the presenter composition, computed per run from [Env] and preserved
+     * across [recreateScreen].
+     */
+    public fun provideLocals(
+      values: (env: Env) -> List<ProvidedValue<*>>,
+    ): Builder<Env, S> = apply {
+      localProviders += values
+    }
+
     /** Sets the per-action timeout. Defaults to 10 seconds. */
     public fun timeout(duration: Duration): Builder<Env, S> = apply { timeout = duration }
 
@@ -409,6 +423,7 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
         eventually = eventually.toList(),
         coverageGoals = coverageGoals.toList(),
         refinements = refinements.toList(),
+        localProviders = localProviders.toList(),
         timeout = timeout,
         fingerprint = fingerprint,
         maxRuns = maxRuns,
@@ -517,10 +532,15 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
         history.lastOrNull()?.let(::checkAll) // side effects may change Env without a new state
       }
 
+      val extraLocals = if (localProviders.isEmpty()) emptyList() else localProviders.flatMap { it(e) }
+
       fun mountPresenter() {
         val p = presenter(e)
+        val provided = Array<ProvidedValue<*>>(1 + extraLocals.size) { idx ->
+          if (idx == 0) LocalRetainedStateRegistry provides retainedRegistry else extraLocals[idx - 1]
+        }
         scope.launchMolecule(RecompositionMode.Immediate, emitter = {}) {
-          CompositionLocalProvider(LocalRetainedStateRegistry provides retainedRegistry) {
+          CompositionLocalProvider(*provided) {
             val s = p.present()
             history += s
             if (violation == null) {
