@@ -26,7 +26,7 @@ val checker = CircuitModelChecker.forPresenter(::Env) { env -> RacyPresenter(env
   }
   .build()
 
-println(checker.check().failure)
+println(checker.check())
 // 'order at a price the user saw when tapping' violated after Price(100) → Tap#1 → Price(105) → OrderReturns: …
 // @Test fun replay() = checker.replay("Price(100)", "Tap#1", "Price(105)", "OrderReturns")
 ```

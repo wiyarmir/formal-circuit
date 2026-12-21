@@ -15,7 +15,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import org.junit.jupiter.api.Test
 import kotlin.coroutines.resume
 import kotlin.test.assertEquals
-import kotlin.test.assertNotNull
+import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -89,7 +89,7 @@ class LogoutRefreshTest {
   @Test
   fun `cancelling the waiting coroutine does not stop the SDK write`() {
     val result = checker(abortOnCancel = false).check()
-    val failure = assertNotNull(result.failure)
+    val failure = assertIs<ExplorationResult.Violated<*>>(result).failure
     println("logout race: ${result.runs} runs, ${result.durationMs} ms\n$failure")
     assertEquals(listOf("TapRefresh", "TapSignOut", "SdkReturns"), failure.trace)
   }
@@ -98,7 +98,7 @@ class LogoutRefreshTest {
   fun `aborting the SDK call on cancellation holds over every ordering`() {
     val result = checker(abortOnCancel = true).check()
     println("logout fixed: ${result.runs} runs, ${result.completeOrderings} full orderings, ${result.durationMs} ms")
-    assertNull(result.failure, result.failure?.toString())
+    result.assertPassed()
     assertTrue(result.completeOrderings == 24)
   }
 }

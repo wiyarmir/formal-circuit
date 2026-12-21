@@ -15,7 +15,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import kotlin.coroutines.resume
 import kotlin.test.assertEquals
-import kotlin.test.assertNotNull
+import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -78,7 +78,7 @@ class SignOutStoreTest {
   fun `releasing the lock on cancel lets the SDK save after clear`() {
     val c = checker(waitForSdk = false)
     val result = c.check()
-    val failure = assertNotNull(result.failure)
+    val failure = assertIs<ExplorationResult.Violated<*>>(result).failure
     println("store race: ${result.runs} runs, ${result.durationMs} ms\n$failure")
     assertEquals("no credentials after sign-out", failure.property)
     assertEquals(listOf("Refresh", "SignOut", "HttpReplies"), failure.trace)
@@ -90,7 +90,7 @@ class SignOutStoreTest {
   fun `holding the lock until the SDK returns holds over every ordering`() {
     val result = checker(waitForSdk = true).check()
     println("store fixed: ${result.runs} runs, ${result.completeOrderings} full orderings, ${result.durationMs} ms")
-    assertNull(result.failure, result.failure?.toString())
+    result.assertPassed()
     assertEquals(6, result.completeOrderings)
   }
 
@@ -105,7 +105,7 @@ class SignOutStoreTest {
       .eventually("later action ran") { env -> assertTrue(env.ranAfterCancel) }
       .build()
       .check()
-    assertNull(result.failure, result.failure?.toString())
+    result.assertPassed()
     assertEquals(2, result.completeOrderings)
   }
 
@@ -121,7 +121,7 @@ class SignOutStoreTest {
       }
       .build()
       .check()
-    val failure = assertNotNull(result.failure)
+    val failure = assertIs<ExplorationResult.Violated<*>>(result).failure
     assertTrue(
       generateSequence(failure.cause) { it.cause }.any { it.message == "cleanup boom" },
       failure.toString(),

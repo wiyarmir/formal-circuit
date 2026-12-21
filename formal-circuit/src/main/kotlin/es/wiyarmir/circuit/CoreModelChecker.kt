@@ -226,6 +226,17 @@ public class CoreModelChecker<State, Input, Effect, Rejection> private construct
     }
 
     /**
+     * Registers a transition invariant checked only on rejected edges (`Either.Left`), giving direct
+     * typed access to the `from` state, `input`, and `rejection`.
+     */
+    public fun onRejected(
+      name: String,
+      check: (from: State, input: Input, rejection: Rejection) -> Unit,
+    ): Builder<State, Input, Effect, Rejection> = onStep(name) { step ->
+      if (step.outcome is Either.Left) check(step.from, step.input, step.outcome.value)
+    }
+
+    /**
      * Registers a weak-fairness assumption: whenever [enabled] stays true continuously on a cycle,
      * some edge on that cycle must satisfy [taken]. Define one constraint per outstanding request
      * when checking concurrent progress.
@@ -461,5 +472,12 @@ public class CoreModelChecker<State, Input, Effect, Rejection> private construct
       inputs: (State) -> Iterable<Input>,
       reduce: Raise<Rejection>.(State, Input) -> Transition<State, Effect>,
     ): Builder<State, Input, Effect, Rejection> = Builder(initial, inputs, reduce)
+
+    /** Starts building a finite-state safety checker for a pure Arrow [Either]-returning reducer. */
+    public fun <State, Input, Effect, Rejection> forEither(
+      initial: State,
+      inputs: (State) -> Iterable<Input>,
+      reduce: (State, Input) -> Either<Rejection, Transition<State, Effect>>,
+    ): Builder<State, Input, Effect, Rejection> = Builder(initial, inputs) { s, i -> reduce(s, i).bind() }
   }
 }

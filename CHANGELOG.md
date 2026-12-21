@@ -16,6 +16,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Bundled public TLA+ contracts (`CircuitPresenterContract`, `SingleFlightContract`) staged automatically onto TLC's `-DTLA-Library` path, plus 3-part Arrow `Either` contract verdicts (`verifyContract` / `evaluateContractVerdict` checking `pristine`, `fault`, and reachability `witness`, inspired by `@0no-co/react-tla`).
 - Bounded rewrite equivalence checker (`checkEquivalence` + `EquivalenceResult` with `toEither()` / `assertEquivalent()`) comparing two Arrow `Raise` reducers across all reachable `(RefState, CandState)` pairs.
 - Bundled agent skill at `skills/formal-circuit/SKILL.md`.
+- Guarded actions (`enabledWhen`) and witness coverage goals (`.cover(...)`, returning `ExplorationResult.Uncovered` if never reached) on `CircuitModelChecker` and `SuspendModelChecker`.
+- `CoreModelChecker.forEither(...)` and `.onRejected(...)` for direct Arrow `Either` reducer checking.
+
+### Changed
+- **Breaking (0.x):** `ExplorationResult<S>` is now a sealed interface (`Passed` | `Violated` | `Truncated` | `Uncovered`) with Arrow `toEither()` and `assertPassed()`; collapsed `leaveScreen` to a single default-parameter signature (`leaveScreen(label = "LeaveScreen", onLeave = {})`).
 
 ## [0.1.0] - 2026-12-21
 
