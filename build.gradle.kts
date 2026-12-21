@@ -4,12 +4,12 @@ plugins {
   kotlin("jvm") version "2.5.0"
   kotlin("plugin.compose") version "2.5.0"
   id("dev.detekt") version "2.0.0-alpha.7"
+  id("com.vanniktech.maven.publish") version "0.37.0"
   `java-library`
-  `maven-publish`
 }
 
-group = "es.wiyarmir.circuit"
-version = "0.1.0-SNAPSHOT"
+group = providers.gradleProperty("GROUP").get()
+version = providers.gradleProperty("VERSION_NAME").get()
 
 repositories {
   mavenCentral()
@@ -51,10 +51,12 @@ tasks.test {
   }
 }
 
-publishing {
-  publications {
-    create<MavenPublication>("maven") {
-      from(components["java"])
-    }
+mavenPublishing {
+  publishToMavenCentral(automaticRelease = true)
+  if (
+    providers.gradleProperty("signingInMemoryKey").isPresent ||
+    providers.environmentVariable("ORG_GRADLE_PROJECT_signingInMemoryKey").isPresent
+  ) {
+    signAllPublications()
   }
 }
