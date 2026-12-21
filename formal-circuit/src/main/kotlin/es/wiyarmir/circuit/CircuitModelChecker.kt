@@ -193,11 +193,35 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
   private val invariants: List<Pair<String, (Env, S) -> Unit>>,
   private val eventually: List<Pair<String, (Env, List<S>) -> Unit>>,
   private val coverageGoals: List<Pair<String, (Env, S) -> Boolean>>,
+  private val refinements: List<Refinement<Env, S, *>>,
   private val timeout: Duration,
   private val fingerprint: ((Env, S?) -> Any?)?,
   private val maxRuns: Int?,
 ) {
+  private class Refinement<Env, S, Abs>(
+    val name: String,
+    val spec: CoreModelChecker<Abs, *, *, *>,
+    val project: (Env, S) -> Abs,
+  ) {
+    fun checkInitial(env: Env, state: S): Abs {
+      val abs = project(env, state)
+      if (abs != spec.initialState) {
+        throw AssertionError("initial abstract state $abs does not match spec initial ${spec.initialState}")
+      }
+      return abs
+    }
+
+    fun checkStep(prev: Abs, env: Env, state: S): Abs {
+      val next = project(env, state)
+      if (!spec.allowsStep(prev, next)) {
+        throw AssertionError("abstract transition $prev -> $next is not permitted by spec")
+      }
+      return next
+    }
+  }
+
   /** Builder for [CircuitModelChecker]. */
+  @Suppress("TooManyFunctions")
   public class Builder<Env, S : CircuitUiState>(
     private val env: () -> Env,
     private val presenter: (Env) -> Presenter<S>,
@@ -206,6 +230,7 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
     private val invariants = mutableListOf<Pair<String, (Env, S) -> Unit>>()
     private val eventually = mutableListOf<Pair<String, (Env, List<S>) -> Unit>>()
     private val coverageGoals = mutableListOf<Pair<String, (Env, S) -> Boolean>>()
+    private val refinements = mutableListOf<Refinement<Env, S, *>>()
     private var timeout = 10.seconds
     private var fingerprint: ((Env, S?) -> Any?)? = null
     private var maxRuns: Int? = null
@@ -308,6 +333,20 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
       fingerprint = compute
     }
 
+    /**
+     * Checks TLA+-style stuttering refinement against a Level A [CoreModelChecker] specification:
+     * the first emitted state must project to [spec]'s initial state, and every subsequent emitted
+     * or settled state must either stutter (`prev == next`) or match an accepted single-step
+     * transition of [spec].
+     */
+    public fun <Abs> refines(
+      spec: CoreModelChecker<Abs, *, *, *>,
+      name: String = "refines spec",
+      project: (env: Env, state: S) -> Abs,
+    ): Builder<Env, S> = apply {
+      refinements += Refinement(name, spec, project)
+    }
+
     /** Sets the per-action timeout. Defaults to 10 seconds. */
     public fun timeout(duration: Duration): Builder<Env, S> = apply { timeout = duration }
 
@@ -335,6 +374,7 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
         invariants = invariants.toList(),
         eventually = eventually.toList(),
         coverageGoals = coverageGoals.toList(),
+        refinements = refinements.toList(),
         timeout = timeout,
         fingerprint = fingerprint,
         maxRuns = maxRuns,
@@ -405,15 +445,36 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
     try {
       val e = env()
 
+      val prevAbstract = arrayOfNulls<Any?>(refinements.size)
+      var refinementsInitialized = false
+
+      fun checkRefinements(s: S) {
+        if (refinements.isEmpty()) return
+        if (!refinementsInitialized) {
+          refinements.forEachIndexed { idx, ref ->
+            guard(ref.name) { prevAbstract[idx] = ref.checkInitial(e, s) }
+          }
+          refinementsInitialized = true
+        } else {
+          refinements.forEachIndexed { idx, ref ->
+            @Suppress("UNCHECKED_CAST")
+            val typed = ref as Refinement<Env, S, Any?>
+            guard(ref.name) { prevAbstract[idx] = typed.checkStep(prevAbstract[idx], e, s) }
+          }
+        }
+      }
+
       // States are checked as they are emitted, against Env as it is at that moment.
       fun checkAll(s: S) {
         invariants.forEach { (name, c) -> guard(name) { c(e, s) } }
+        checkRefinements(s)
         if (covered != null) {
           for ((name, pred) in coverageGoals) {
             if (name !in covered && pred(e, s)) covered += name
           }
         }
       }
+
       fun settleAndCheck() {
         settle(dispatcher) { violation != null }
         violation?.let { throw it }

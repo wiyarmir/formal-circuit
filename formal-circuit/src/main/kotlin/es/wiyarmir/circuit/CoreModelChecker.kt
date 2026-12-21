@@ -192,6 +192,22 @@ public class CoreModelChecker<State, Input, Effect, Rejection> private construct
   private val maxTransitions: Int,
   private val timeout: Duration,
 ) {
+  internal val initialState: State
+    get() = initial
+
+  /**
+   * Returns true iff [from] -> [to] is either a stuttering step (`from == to`) or an accepted
+   * single-step transition of this core (`reduce(from, input)` returns `Either.Right` with state [to]).
+   */
+  internal fun allowsStep(from: State, to: State): Boolean {
+    if (from == to) return true
+    for (input in inputs(from)) {
+      val outcome = either { reduce(from, input) }
+      if (outcome is Either.Right && outcome.value.state == to) return true
+    }
+    return false
+  }
+
   /** Builder for [CoreModelChecker]. */
   public class Builder<State, Input, Effect, Rejection>(
     private val initial: State,
