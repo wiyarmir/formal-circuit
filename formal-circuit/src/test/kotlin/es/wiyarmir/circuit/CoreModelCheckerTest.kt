@@ -7,6 +7,7 @@ import arrow.core.raise.ensureNotNull
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
@@ -204,5 +205,29 @@ class CoreModelCheckerTest {
     println("core benchmark: $exhausted")
     assertEquals(limit, exhausted.statesExplored)
     assertTrue(exhausted.durationMs < 2_000, "took ${exhausted.durationMs}ms")
+    assertEquals(limit, result.assertExhausted().statesExplored)
+  }
+
+  @Test
+  fun `assertExhausted throws on Violated and Inconclusive`() {
+    val violated = CoreModelChecker.forReducer<Int, Int, Unit, Nothing>(
+      initial = 0,
+      inputs = { listOf(1) },
+      reduce = { s, d -> Transition(s + d) },
+    )
+      .always("zero") { assertEquals(0, it) }
+      .build()
+      .check()
+    assertFailsWith<AssertionError> { violated.assertExhausted() }
+
+    val inconclusive = CoreModelChecker.forReducer<Int, Int, Unit, Nothing>(
+      initial = 0,
+      inputs = { listOf(1) },
+      reduce = { s, d -> Transition(s + d) },
+    )
+      .maxStates(3)
+      .build()
+      .check()
+    assertFailsWith<AssertionError> { inconclusive.assertExhausted() }
   }
 }

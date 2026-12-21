@@ -15,6 +15,7 @@ public final class es/wiyarmir/circuit/CircuitModelChecker {
 public final class es/wiyarmir/circuit/CircuitModelChecker$Builder {
 	public static final field $stable I
 	public fun <init> (Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;)V
+	public final fun action (Ljava/lang/String;ILkotlin/jvm/functions/Function3;)Les/wiyarmir/circuit/CircuitModelChecker$Builder;
 	public final fun action (Ljava/lang/String;Lkotlin/jvm/functions/Function3;)Les/wiyarmir/circuit/CircuitModelChecker$Builder;
 	public final fun build ()Les/wiyarmir/circuit/CircuitModelChecker;
 	public final fun eventually (Ljava/lang/String;Lkotlin/jvm/functions/Function2;)Les/wiyarmir/circuit/CircuitModelChecker$Builder;
@@ -22,6 +23,7 @@ public final class es/wiyarmir/circuit/CircuitModelChecker$Builder {
 	public final fun invariant (Ljava/lang/String;Lkotlin/jvm/functions/Function2;)Les/wiyarmir/circuit/CircuitModelChecker$Builder;
 	public final fun leaveScreen (Ljava/lang/String;)Les/wiyarmir/circuit/CircuitModelChecker$Builder;
 	public static synthetic fun leaveScreen$default (Les/wiyarmir/circuit/CircuitModelChecker$Builder;Ljava/lang/String;ILjava/lang/Object;)Les/wiyarmir/circuit/CircuitModelChecker$Builder;
+	public final fun maxRuns (I)Les/wiyarmir/circuit/CircuitModelChecker$Builder;
 	public final fun timeout-LRDsOJo (J)Les/wiyarmir/circuit/CircuitModelChecker$Builder;
 }
 
@@ -30,14 +32,20 @@ public final class es/wiyarmir/circuit/CircuitModelChecker$Companion {
 }
 
 public abstract interface class es/wiyarmir/circuit/CoreCheckResult {
+	public fun assertExhausted ()Les/wiyarmir/circuit/CoreCheckResult$Exhausted;
 	public abstract fun getDurationMs ()J
 	public abstract fun getStatesExplored ()I
 	public abstract fun getTransitionsExplored ()I
 }
 
+public final class es/wiyarmir/circuit/CoreCheckResult$DefaultImpls {
+	public static fun assertExhausted (Les/wiyarmir/circuit/CoreCheckResult;)Les/wiyarmir/circuit/CoreCheckResult$Exhausted;
+}
+
 public final class es/wiyarmir/circuit/CoreCheckResult$Exhausted : es/wiyarmir/circuit/CoreCheckResult {
 	public static final field $stable I
 	public fun <init> (IIJ)V
+	public fun assertExhausted ()Les/wiyarmir/circuit/CoreCheckResult$Exhausted;
 	public fun getDurationMs ()J
 	public fun getStatesExplored ()I
 	public fun getTransitionsExplored ()I
@@ -47,6 +55,7 @@ public final class es/wiyarmir/circuit/CoreCheckResult$Exhausted : es/wiyarmir/c
 public final class es/wiyarmir/circuit/CoreCheckResult$Inconclusive : es/wiyarmir/circuit/CoreCheckResult {
 	public static final field $stable I
 	public fun <init> (Ljava/lang/String;IIJ)V
+	public fun assertExhausted ()Les/wiyarmir/circuit/CoreCheckResult$Exhausted;
 	public fun getDurationMs ()J
 	public final fun getReason ()Ljava/lang/String;
 	public fun getStatesExplored ()I
@@ -57,6 +66,7 @@ public final class es/wiyarmir/circuit/CoreCheckResult$Inconclusive : es/wiyarmi
 public final class es/wiyarmir/circuit/CoreCheckResult$LivenessViolated : es/wiyarmir/circuit/CoreCheckResult {
 	public static final field $stable I
 	public fun <init> (Ljava/lang/String;Ljava/util/List;Ljava/util/List;Ljava/lang/Object;IIJ)V
+	public fun assertExhausted ()Les/wiyarmir/circuit/CoreCheckResult$Exhausted;
 	public final fun getCycle ()Ljava/util/List;
 	public final fun getCycleStartState ()Ljava/lang/Object;
 	public fun getDurationMs ()J
@@ -70,6 +80,7 @@ public final class es/wiyarmir/circuit/CoreCheckResult$LivenessViolated : es/wiy
 public final class es/wiyarmir/circuit/CoreCheckResult$Violated : es/wiyarmir/circuit/CoreCheckResult {
 	public static final field $stable I
 	public fun <init> (Ljava/util/List;Ljava/lang/String;Ljava/lang/Object;Les/wiyarmir/circuit/StepOutcome;Ljava/lang/Throwable;IIJ)V
+	public fun assertExhausted ()Les/wiyarmir/circuit/CoreCheckResult$Exhausted;
 	public final fun getCause ()Ljava/lang/Throwable;
 	public fun getDurationMs ()J
 	public final fun getLastStep ()Les/wiyarmir/circuit/StepOutcome;
@@ -111,12 +122,16 @@ public final class es/wiyarmir/circuit/ExplorationResult {
 	public static final field $stable I
 	public fun <init> (IIIJLes/wiyarmir/circuit/Failure;I)V
 	public synthetic fun <init> (IIIJLes/wiyarmir/circuit/Failure;IILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (IIIJLes/wiyarmir/circuit/Failure;IZ)V
+	public synthetic fun <init> (IIIJLes/wiyarmir/circuit/Failure;IZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun assertPassed ()Les/wiyarmir/circuit/ExplorationResult;
 	public final fun getCompleteOrderings ()I
 	public final fun getDurationMs ()J
 	public final fun getFailure ()Les/wiyarmir/circuit/Failure;
 	public final fun getPrunedBranches ()I
 	public final fun getRuns ()I
 	public final fun getStatesSeen ()I
+	public final fun getTruncated ()Z
 }
 
 public final class es/wiyarmir/circuit/Failure {
@@ -165,11 +180,13 @@ public final class es/wiyarmir/circuit/SuspendModelChecker {
 public final class es/wiyarmir/circuit/SuspendModelChecker$Builder {
 	public static final field $stable I
 	public fun <init> (Lkotlin/jvm/functions/Function1;)V
+	public final fun action (Ljava/lang/String;ILkotlin/jvm/functions/Function2;)Les/wiyarmir/circuit/SuspendModelChecker$Builder;
 	public final fun action (Ljava/lang/String;Lkotlin/jvm/functions/Function2;)Les/wiyarmir/circuit/SuspendModelChecker$Builder;
 	public final fun build ()Les/wiyarmir/circuit/SuspendModelChecker;
 	public final fun eventually (Ljava/lang/String;Lkotlin/jvm/functions/Function1;)Les/wiyarmir/circuit/SuspendModelChecker$Builder;
 	public final fun fingerprint (Lkotlin/jvm/functions/Function1;)Les/wiyarmir/circuit/SuspendModelChecker$Builder;
 	public final fun invariant (Ljava/lang/String;Lkotlin/jvm/functions/Function1;)Les/wiyarmir/circuit/SuspendModelChecker$Builder;
+	public final fun maxRuns (I)Les/wiyarmir/circuit/SuspendModelChecker$Builder;
 }
 
 public final class es/wiyarmir/circuit/SuspendModelChecker$Companion {

@@ -56,6 +56,17 @@ public sealed interface CoreCheckResult<State, Input, Effect, Rejection> {
   public val durationMs: Long
 
   /**
+   * Returns this result as [Exhausted], or throws an [AssertionError] with the formatted counterexample
+   * or inconclusive reason.
+   */
+  public fun assertExhausted(): Exhausted<State, Input, Effect, Rejection> = when (this) {
+    is Exhausted -> this
+    is Violated -> throw AssertionError(toString(), cause)
+    is LivenessViolated -> throw AssertionError(toString())
+    is Inconclusive -> throw AssertionError(toString())
+  }
+
+  /**
    * Every reachable state and edge in the declared finite model satisfied all safety invariants.
    *
    * This proves nothing outside the declared input alphabet, domain bounds, or the effect interpreter/shell.
