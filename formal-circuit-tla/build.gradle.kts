@@ -3,18 +3,13 @@ import java.net.URI
 import java.security.MessageDigest
 
 plugins {
-  kotlin("jvm")
-  id("dev.detekt")
+  alias(libs.plugins.kotlin.jvm)
+  alias(libs.plugins.detekt)
   `java-library`
 }
 
 group = providers.gradleProperty("GROUP").get()
 version = providers.gradleProperty("VERSION_NAME").get()
-
-repositories {
-  mavenCentral()
-  google()
-}
 
 java {
   sourceCompatibility = JavaVersion.VERSION_21
@@ -69,12 +64,12 @@ val downloadTlaTools by tasks.registering {
 }
 
 dependencies {
-  api(project(":"))
-  detektPlugins("dev.detekt:detekt-rules-ktlint-wrapper:2.0.0-alpha.7")
+  api(project(":formal-circuit"))
+  detektPlugins(libs.detekt.ktlint)
 
   testImplementation(kotlin("test"))
-  testImplementation("org.junit.jupiter:junit-jupiter:6.1.3")
-  testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+  testImplementation(libs.junit.jupiter)
+  testRuntimeOnly(libs.junit.platform.launcher)
 }
 
 tasks.test {

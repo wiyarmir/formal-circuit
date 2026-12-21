@@ -40,4 +40,4 @@ jobs:
           ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
           ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.SIGNING_KEY }}
           ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.SIGNING_KEY_PASSWORD }}
-        run: ./gradlew check publishToMavenCentral --no-configuration-cache --stacktrace
+        run: ./gradlew check :formal-circuit:publishToMavenCentral --no-configuration-cache --stacktrace
