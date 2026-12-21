@@ -1,8 +1,12 @@
 package es.wiyarmir.circuit
 
+import androidx.compose.runtime.CompositionLocalProvider
 import app.cash.molecule.RecompositionMode
 import app.cash.molecule.launchMolecule
 import arrow.core.Either
+import com.slack.circuit.retained.CanRetainChecker
+import com.slack.circuit.retained.LocalRetainedStateRegistry
+import com.slack.circuit.retained.RetainedStateRegistry
 import com.slack.circuit.runtime.CircuitUiState
 import com.slack.circuit.runtime.presenter.Presenter
 import kotlinx.coroutines.CancellableContinuation
@@ -34,13 +38,21 @@ public class Action<Env, S : CircuitUiState> internal constructor(
   public val run: suspend (env: Env, state: S) -> Unit,
   internal val enabledWhen: (env: Env, state: S) -> Boolean = { _, _ -> true },
   internal val leavesScreen: Boolean = false,
+  internal val recreatesScreen: Boolean = false,
   internal val advanceTimeMs: Long? = null,
 ) {
   /** Creates a user-declared action with [label] and [run]. */
   public constructor(
     label: String,
     run: suspend (env: Env, state: S) -> Unit,
-  ) : this(label, run, enabledWhen = { _, _ -> true }, leavesScreen = false, advanceTimeMs = null)
+  ) : this(
+    label,
+    run,
+    enabledWhen = { _, _ -> true },
+    leavesScreen = false,
+    recreatesScreen = false,
+    advanceTimeMs = null,
+  )
 }
 
 /**
@@ -310,6 +322,28 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
     }
 
     /**
+     * Adds an action that simulates a configuration change / screen recreation: saves all
+     * `rememberRetained` state in the active [RetainedStateRegistry], cancels the current presenter
+     * composition (resetting plain `remember` state and cancelling `LaunchedEffect` /
+     * `rememberCoroutineScope`), runs [onRecreate], and mounts a fresh presenter composition backed
+     * by the same [RetainedStateRegistry]. Has no effect if [leaveScreen] has already permanently
+     * left the screen.
+     */
+    public fun recreateScreen(
+      label: String = "RecreateScreen",
+      enabledWhen: (env: Env, state: S) -> Boolean = { _, _ -> true },
+      onRecreate: suspend (env: Env) -> Unit = {},
+    ): Builder<Env, S> = apply {
+      require(actions.none { it.label == label }) { "duplicate action label $label" }
+      actions += Action(
+        label = label,
+        run = { env, _ -> onRecreate(env) },
+        enabledWhen = enabledWhen,
+        recreatesScreen = true,
+      )
+    }
+
+    /**
      * Adds an action that requests cancellation of the presenter (as navigating away does), then
      * invokes [onLeave] on the per-run [Env] before settling. Later actions still run and can observe
      * state set in [onLeave].
@@ -438,10 +472,12 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
     val dispatcher = StepDispatcher()
     // The presenter and everything it launches run on [dispatcher], one task at a time, on this thread.
     var violation: Throwable? = null
-    val screen = Job()
-    val scope = CoroutineScope(
-      dispatcher + screen + CoroutineExceptionHandler { _, t -> if (violation == null) violation = t },
-    )
+    val exceptionHandler = CoroutineExceptionHandler { _, t -> if (violation == null) violation = t }
+    var screen = Job()
+    var scope = CoroutineScope(dispatcher + screen + exceptionHandler)
+    var retaining = false
+    var leftScreen = false
+    var retainedRegistry = RetainedStateRegistry(CanRetainChecker { retaining })
     try {
       val e = env()
 
@@ -480,24 +516,56 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
         violation?.let { throw it }
         history.lastOrNull()?.let(::checkAll) // side effects may change Env without a new state
       }
-      val p = presenter(e)
-      scope.launchMolecule(RecompositionMode.Immediate, emitter = { s ->
-        history += s
-        if (violation == null) {
-          violation = runCatching { checkAll(s) }.exceptionOrNull()
-          if (violation != null) failedState = s
+
+      fun mountPresenter() {
+        val p = presenter(e)
+        scope.launchMolecule(RecompositionMode.Immediate, emitter = {}) {
+          CompositionLocalProvider(LocalRetainedStateRegistry provides retainedRegistry) {
+            val s = p.present()
+            history += s
+            if (violation == null) {
+              violation = runCatching { checkAll(s) }.exceptionOrNull()
+              if (violation != null) failedState = s
+            }
+          }
         }
-      }) { p.present() }
+      }
+
+      mountPresenter()
       settleAndCheck()
       for (step in steps) {
         val state = history.lastOrNull() ?: error("presenter produced no state")
         trace += step.label
         val deltaMs = step.advanceTimeMs
-        if (deltaMs != null) {
-          dispatcher.advanceTimeBy(deltaMs) { settleAndCheck() }
-        } else {
-          if (step.leavesScreen) screen.cancel()
-          runAction(step, e, state)
+        when {
+          deltaMs != null -> dispatcher.advanceTimeBy(deltaMs) { settleAndCheck() }
+
+          step.recreatesScreen -> {
+            if (!leftScreen) {
+              retaining = true
+              val saved = retainedRegistry.saveAll()
+              screen.cancel()
+              settle(dispatcher) { violation != null }
+              violation?.let { throw it }
+              retaining = false
+              runAction(step, e, state)
+              retainedRegistry = RetainedStateRegistry(CanRetainChecker { retaining }, values = saved)
+              screen = Job()
+              scope = CoroutineScope(dispatcher + screen + exceptionHandler)
+              mountPresenter()
+              settleAndCheck()
+              retainedRegistry.forgetUnclaimedValues()
+            }
+          }
+
+          else -> {
+            if (step.leavesScreen) {
+              retaining = false
+              leftScreen = true
+              screen.cancel()
+            }
+            runAction(step, e, state)
+          }
         }
         settleAndCheck()
       }
