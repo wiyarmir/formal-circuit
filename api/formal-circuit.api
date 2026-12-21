@@ -1,44 +1,110 @@
-public final class com/wiyarmir/formalcircuit/Action {
+public final class es/wiyarmir/circuit/Action {
 	public static final field $stable I
 	public fun <init> (Ljava/lang/String;Lkotlin/jvm/functions/Function3;)V
 	public final fun getLabel ()Ljava/lang/String;
 	public final fun getRun ()Lkotlin/jvm/functions/Function3;
 }
 
-public final class com/wiyarmir/formalcircuit/CircuitModelChecker {
+public final class es/wiyarmir/circuit/CircuitModelChecker {
 	public static final field $stable I
-	public static final field Companion Lcom/wiyarmir/formalcircuit/CircuitModelChecker$Companion;
-	public final fun check ()Lcom/wiyarmir/formalcircuit/ExplorationResult;
+	public static final field Companion Les/wiyarmir/circuit/CircuitModelChecker$Companion;
+	public final fun check ()Les/wiyarmir/circuit/ExplorationResult;
 	public final fun replay ([Ljava/lang/String;)V
 }
 
-public final class com/wiyarmir/formalcircuit/CircuitModelChecker$Builder {
+public final class es/wiyarmir/circuit/CircuitModelChecker$Builder {
 	public static final field $stable I
 	public fun <init> (Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;)V
-	public final fun action (Ljava/lang/String;Lkotlin/jvm/functions/Function3;)Lcom/wiyarmir/formalcircuit/CircuitModelChecker$Builder;
-	public final fun build ()Lcom/wiyarmir/formalcircuit/CircuitModelChecker;
-	public final fun eventually (Ljava/lang/String;Lkotlin/jvm/functions/Function2;)Lcom/wiyarmir/formalcircuit/CircuitModelChecker$Builder;
-	public final fun invariant (Ljava/lang/String;Lkotlin/jvm/functions/Function2;)Lcom/wiyarmir/formalcircuit/CircuitModelChecker$Builder;
-	public final fun leaveScreen (Ljava/lang/String;)Lcom/wiyarmir/formalcircuit/CircuitModelChecker$Builder;
-	public static synthetic fun leaveScreen$default (Lcom/wiyarmir/formalcircuit/CircuitModelChecker$Builder;Ljava/lang/String;ILjava/lang/Object;)Lcom/wiyarmir/formalcircuit/CircuitModelChecker$Builder;
-	public final fun timeout-LRDsOJo (J)Lcom/wiyarmir/formalcircuit/CircuitModelChecker$Builder;
+	public final fun action (Ljava/lang/String;Lkotlin/jvm/functions/Function3;)Les/wiyarmir/circuit/CircuitModelChecker$Builder;
+	public final fun build ()Les/wiyarmir/circuit/CircuitModelChecker;
+	public final fun eventually (Ljava/lang/String;Lkotlin/jvm/functions/Function2;)Les/wiyarmir/circuit/CircuitModelChecker$Builder;
+	public final fun fingerprint (Lkotlin/jvm/functions/Function2;)Les/wiyarmir/circuit/CircuitModelChecker$Builder;
+	public final fun invariant (Ljava/lang/String;Lkotlin/jvm/functions/Function2;)Les/wiyarmir/circuit/CircuitModelChecker$Builder;
+	public final fun leaveScreen (Ljava/lang/String;)Les/wiyarmir/circuit/CircuitModelChecker$Builder;
+	public static synthetic fun leaveScreen$default (Les/wiyarmir/circuit/CircuitModelChecker$Builder;Ljava/lang/String;ILjava/lang/Object;)Les/wiyarmir/circuit/CircuitModelChecker$Builder;
+	public final fun timeout-LRDsOJo (J)Les/wiyarmir/circuit/CircuitModelChecker$Builder;
 }
 
-public final class com/wiyarmir/formalcircuit/CircuitModelChecker$Companion {
-	public final fun forPresenter (Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;)Lcom/wiyarmir/formalcircuit/CircuitModelChecker$Builder;
+public final class es/wiyarmir/circuit/CircuitModelChecker$Companion {
+	public final fun forPresenter (Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;)Les/wiyarmir/circuit/CircuitModelChecker$Builder;
 }
 
-public final class com/wiyarmir/formalcircuit/ExplorationResult {
+public abstract interface class es/wiyarmir/circuit/CoreCheckResult {
+	public abstract fun getDurationMs ()J
+	public abstract fun getStatesExplored ()I
+	public abstract fun getTransitionsExplored ()I
+}
+
+public final class es/wiyarmir/circuit/CoreCheckResult$Exhausted : es/wiyarmir/circuit/CoreCheckResult {
 	public static final field $stable I
-	public fun <init> (IIIJLcom/wiyarmir/formalcircuit/Failure;)V
+	public fun <init> (IIJ)V
+	public fun getDurationMs ()J
+	public fun getStatesExplored ()I
+	public fun getTransitionsExplored ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class es/wiyarmir/circuit/CoreCheckResult$Inconclusive : es/wiyarmir/circuit/CoreCheckResult {
+	public static final field $stable I
+	public fun <init> (Ljava/lang/String;IIJ)V
+	public fun getDurationMs ()J
+	public final fun getReason ()Ljava/lang/String;
+	public fun getStatesExplored ()I
+	public fun getTransitionsExplored ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class es/wiyarmir/circuit/CoreCheckResult$Violated : es/wiyarmir/circuit/CoreCheckResult {
+	public static final field $stable I
+	public fun <init> (Ljava/util/List;Ljava/lang/String;Ljava/lang/Object;Les/wiyarmir/circuit/StepOutcome;Ljava/lang/Throwable;IIJ)V
+	public final fun getCause ()Ljava/lang/Throwable;
+	public fun getDurationMs ()J
+	public final fun getLastStep ()Les/wiyarmir/circuit/StepOutcome;
+	public final fun getProperty ()Ljava/lang/String;
+	public final fun getState ()Ljava/lang/Object;
+	public fun getStatesExplored ()I
+	public final fun getTrace ()Ljava/util/List;
+	public fun getTransitionsExplored ()I
+	public final fun replayCall (Ljava/lang/String;)Ljava/lang/String;
+	public static synthetic fun replayCall$default (Les/wiyarmir/circuit/CoreCheckResult$Violated;Ljava/lang/String;ILjava/lang/Object;)Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class es/wiyarmir/circuit/CoreModelChecker {
+	public static final field $stable I
+	public static final field Companion Les/wiyarmir/circuit/CoreModelChecker$Companion;
+	public final fun check ()Les/wiyarmir/circuit/CoreCheckResult;
+	public final fun replay ([Ljava/lang/Object;)Ljava/lang/Object;
+}
+
+public final class es/wiyarmir/circuit/CoreModelChecker$Builder {
+	public static final field $stable I
+	public fun <init> (Ljava/lang/Object;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function3;)V
+	public final fun always (Ljava/lang/String;Lkotlin/jvm/functions/Function1;)Les/wiyarmir/circuit/CoreModelChecker$Builder;
+	public final fun build ()Les/wiyarmir/circuit/CoreModelChecker;
+	public final fun maxStates (I)Les/wiyarmir/circuit/CoreModelChecker$Builder;
+	public final fun maxTransitions (I)Les/wiyarmir/circuit/CoreModelChecker$Builder;
+	public final fun onStep (Ljava/lang/String;Lkotlin/jvm/functions/Function1;)Les/wiyarmir/circuit/CoreModelChecker$Builder;
+	public final fun timeout-LRDsOJo (J)Les/wiyarmir/circuit/CoreModelChecker$Builder;
+}
+
+public final class es/wiyarmir/circuit/CoreModelChecker$Companion {
+	public final fun forReducer (Ljava/lang/Object;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function3;)Les/wiyarmir/circuit/CoreModelChecker$Builder;
+}
+
+public final class es/wiyarmir/circuit/ExplorationResult {
+	public static final field $stable I
+	public fun <init> (IIIJLes/wiyarmir/circuit/Failure;I)V
+	public synthetic fun <init> (IIIJLes/wiyarmir/circuit/Failure;IILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun getCompleteOrderings ()I
 	public final fun getDurationMs ()J
-	public final fun getFailure ()Lcom/wiyarmir/formalcircuit/Failure;
+	public final fun getFailure ()Les/wiyarmir/circuit/Failure;
+	public final fun getPrunedBranches ()I
 	public final fun getRuns ()I
 	public final fun getStatesSeen ()I
 }
 
-public final class com/wiyarmir/formalcircuit/Failure {
+public final class es/wiyarmir/circuit/Failure {
 	public static final field $stable I
 	public fun <init> (Ljava/util/List;Ljava/lang/String;Ljava/lang/Object;Ljava/lang/Throwable;)V
 	public final fun getCause ()Ljava/lang/Throwable;
@@ -46,33 +112,67 @@ public final class com/wiyarmir/formalcircuit/Failure {
 	public final fun getProperty ()Ljava/lang/String;
 	public final fun getTrace ()Ljava/util/List;
 	public final fun replayTest (Ljava/lang/String;)Ljava/lang/String;
-	public static synthetic fun replayTest$default (Lcom/wiyarmir/formalcircuit/Failure;Ljava/lang/String;ILjava/lang/Object;)Ljava/lang/String;
+	public static synthetic fun replayTest$default (Les/wiyarmir/circuit/Failure;Ljava/lang/String;ILjava/lang/Object;)Ljava/lang/String;
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class com/wiyarmir/formalcircuit/PropertyViolation : java/lang/AssertionError {
+public final class es/wiyarmir/circuit/PropertyViolation : java/lang/AssertionError {
 	public static final field $stable I
 	public fun <init> (Ljava/lang/String;Ljava/lang/Throwable;)V
 	public final fun getProperty ()Ljava/lang/String;
 }
 
-public final class com/wiyarmir/formalcircuit/SuspendModelChecker {
+public final class es/wiyarmir/circuit/StepOutcome {
 	public static final field $stable I
-	public static final field Companion Lcom/wiyarmir/formalcircuit/SuspendModelChecker$Companion;
-	public final fun check ()Lcom/wiyarmir/formalcircuit/ExplorationResult;
+	public fun <init> (Ljava/lang/Object;Ljava/lang/Object;Larrow/core/Either;)V
+	public final fun component1 ()Ljava/lang/Object;
+	public final fun component2 ()Ljava/lang/Object;
+	public final fun component3 ()Larrow/core/Either;
+	public final fun copy (Ljava/lang/Object;Ljava/lang/Object;Larrow/core/Either;)Les/wiyarmir/circuit/StepOutcome;
+	public static synthetic fun copy$default (Les/wiyarmir/circuit/StepOutcome;Ljava/lang/Object;Ljava/lang/Object;Larrow/core/Either;ILjava/lang/Object;)Les/wiyarmir/circuit/StepOutcome;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEffects ()Ljava/util/List;
+	public final fun getFrom ()Ljava/lang/Object;
+	public final fun getInput ()Ljava/lang/Object;
+	public final fun getNextState ()Ljava/lang/Object;
+	public final fun getOutcome ()Larrow/core/Either;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class es/wiyarmir/circuit/SuspendModelChecker {
+	public static final field $stable I
+	public static final field Companion Les/wiyarmir/circuit/SuspendModelChecker$Companion;
+	public final fun check ()Les/wiyarmir/circuit/ExplorationResult;
 	public final fun replay ([Ljava/lang/String;)V
 }
 
-public final class com/wiyarmir/formalcircuit/SuspendModelChecker$Builder {
+public final class es/wiyarmir/circuit/SuspendModelChecker$Builder {
 	public static final field $stable I
 	public fun <init> (Lkotlin/jvm/functions/Function1;)V
-	public final fun action (Ljava/lang/String;Lkotlin/jvm/functions/Function2;)Lcom/wiyarmir/formalcircuit/SuspendModelChecker$Builder;
-	public final fun build ()Lcom/wiyarmir/formalcircuit/SuspendModelChecker;
-	public final fun eventually (Ljava/lang/String;Lkotlin/jvm/functions/Function1;)Lcom/wiyarmir/formalcircuit/SuspendModelChecker$Builder;
-	public final fun invariant (Ljava/lang/String;Lkotlin/jvm/functions/Function1;)Lcom/wiyarmir/formalcircuit/SuspendModelChecker$Builder;
+	public final fun action (Ljava/lang/String;Lkotlin/jvm/functions/Function2;)Les/wiyarmir/circuit/SuspendModelChecker$Builder;
+	public final fun build ()Les/wiyarmir/circuit/SuspendModelChecker;
+	public final fun eventually (Ljava/lang/String;Lkotlin/jvm/functions/Function1;)Les/wiyarmir/circuit/SuspendModelChecker$Builder;
+	public final fun fingerprint (Lkotlin/jvm/functions/Function1;)Les/wiyarmir/circuit/SuspendModelChecker$Builder;
+	public final fun invariant (Ljava/lang/String;Lkotlin/jvm/functions/Function1;)Les/wiyarmir/circuit/SuspendModelChecker$Builder;
 }
 
-public final class com/wiyarmir/formalcircuit/SuspendModelChecker$Companion {
-	public final fun forCode (Lkotlin/jvm/functions/Function1;)Lcom/wiyarmir/formalcircuit/SuspendModelChecker$Builder;
+public final class es/wiyarmir/circuit/SuspendModelChecker$Companion {
+	public final fun forCode (Lkotlin/jvm/functions/Function1;)Les/wiyarmir/circuit/SuspendModelChecker$Builder;
+}
+
+public final class es/wiyarmir/circuit/Transition {
+	public static final field $stable I
+	public fun <init> (Ljava/lang/Object;Ljava/util/List;)V
+	public synthetic fun <init> (Ljava/lang/Object;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/Object;
+	public final fun component2 ()Ljava/util/List;
+	public final fun copy (Ljava/lang/Object;Ljava/util/List;)Les/wiyarmir/circuit/Transition;
+	public static synthetic fun copy$default (Les/wiyarmir/circuit/Transition;Ljava/lang/Object;Ljava/util/List;ILjava/lang/Object;)Les/wiyarmir/circuit/Transition;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEffects ()Ljava/util/List;
+	public final fun getState ()Ljava/lang/Object;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 

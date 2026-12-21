@@ -1,4 +1,4 @@
-package com.wiyarmir.formalcircuit
+package es.wiyarmir.circuit
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope

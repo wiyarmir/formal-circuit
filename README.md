@@ -43,7 +43,7 @@ println(checker.check().failure)
 - The search is breadth-first over prefixes, so the first failure has the fewest actions. It costs about
   e·n! runs for n actions: 5 actions is 326 runs, about 0.2 s on a laptop.
 
-See [`src/test`](src/test/kotlin/com/wiyarmir/formalcircuit) for two samples: a quote-then-confirm screen with
+See [`src/test`](src/test/kotlin/es/wiyarmir/circuit) for two samples: a quote-then-confirm screen with
 a price race, and a sign-out that races a callback SDK's refresh.
 
 ## Limits
