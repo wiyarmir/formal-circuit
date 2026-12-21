@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `ExplorationResult.assertPassed()` (fails on violation or truncation) and `CoreCheckResult.assertExhausted()` (fails on safety violation, liveness violation, or inconclusive budget hit).
 - `DeferredCall<E, A>` (Arrow `Either`-typed suspend call gate with invocation counter), `RecordingNavigator` (non-suspending Circuit `Navigator` recording `goTos`, `pops`, `resetRoots`, and back stack), and `CoreCheckResult.toEither()` (`Either<CoreCheckResult.Incomplete, CoreCheckResult.Exhausted>`).
 - Expanded `:formal-circuit-tla`: typed `TlaValue` ADT (`Str`, `Bool`, `Num`, `Seq`, `Set`, `Record`) + `tlaRecord`, `TlcResult.toEither()` / `assertPassed()`, `TraceConformanceResult.toEither()` / `assertAccepted()`, `TlcRunner.validateRecords`, and `recordCoreTrace` bridging Arrow `Raise` reducers directly to TLC trace conformance.
+- `CircuitModelChecker.Builder.leaveScreen(label, onLeave)` overload so tests can mark disposal in `Env` without wrapping presenters in `DisposableEffect`.
 
 ## [0.1.0] - 2026-12-21
 

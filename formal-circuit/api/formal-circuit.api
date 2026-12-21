@@ -22,7 +22,9 @@ public final class es/wiyarmir/circuit/CircuitModelChecker$Builder {
 	public final fun fingerprint (Lkotlin/jvm/functions/Function2;)Les/wiyarmir/circuit/CircuitModelChecker$Builder;
 	public final fun invariant (Ljava/lang/String;Lkotlin/jvm/functions/Function2;)Les/wiyarmir/circuit/CircuitModelChecker$Builder;
 	public final fun leaveScreen (Ljava/lang/String;)Les/wiyarmir/circuit/CircuitModelChecker$Builder;
+	public final fun leaveScreen (Ljava/lang/String;Lkotlin/jvm/functions/Function1;)Les/wiyarmir/circuit/CircuitModelChecker$Builder;
 	public static synthetic fun leaveScreen$default (Les/wiyarmir/circuit/CircuitModelChecker$Builder;Ljava/lang/String;ILjava/lang/Object;)Les/wiyarmir/circuit/CircuitModelChecker$Builder;
+	public static synthetic fun leaveScreen$default (Les/wiyarmir/circuit/CircuitModelChecker$Builder;Ljava/lang/String;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Les/wiyarmir/circuit/CircuitModelChecker$Builder;
 	public final fun maxRuns (I)Les/wiyarmir/circuit/CircuitModelChecker$Builder;
 	public final fun timeout-LRDsOJo (J)Les/wiyarmir/circuit/CircuitModelChecker$Builder;
 }
