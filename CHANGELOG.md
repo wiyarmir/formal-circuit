@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- Real Circuit `RetainedStateRegistry` hosting in `CircuitModelChecker` (`LocalRetainedStateRegistry`) plus `.recreateScreen(label, enabledWhen, onRecreate)` to explore configuration-change / screen-recreation interleavings where `rememberRetained` survives while plain `remember` resets and `LaunchedEffect` restarts.
+
 ## [0.2.0] - 2026-12-21
 
 ### Added

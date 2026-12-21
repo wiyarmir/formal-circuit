@@ -38,6 +38,7 @@ dependencies {
   api(libs.circuit.runtime.presenter)
   api(libs.arrow.core)
   api(libs.coroutines.core)
+  implementation(libs.circuit.retained)
   implementation(libs.molecule.runtime)
 
   detektPlugins(libs.detekt.ktlint)
