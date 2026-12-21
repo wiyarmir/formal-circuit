@@ -54,6 +54,19 @@ public final class es/wiyarmir/circuit/CoreCheckResult$Inconclusive : es/wiyarmi
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class es/wiyarmir/circuit/CoreCheckResult$LivenessViolated : es/wiyarmir/circuit/CoreCheckResult {
+	public static final field $stable I
+	public fun <init> (Ljava/lang/String;Ljava/util/List;Ljava/util/List;Ljava/lang/Object;IIJ)V
+	public final fun getCycle ()Ljava/util/List;
+	public final fun getCycleStartState ()Ljava/lang/Object;
+	public fun getDurationMs ()J
+	public final fun getPrefix ()Ljava/util/List;
+	public final fun getProperty ()Ljava/lang/String;
+	public fun getStatesExplored ()I
+	public fun getTransitionsExplored ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class es/wiyarmir/circuit/CoreCheckResult$Violated : es/wiyarmir/circuit/CoreCheckResult {
 	public static final field $stable I
 	public fun <init> (Ljava/util/List;Ljava/lang/String;Ljava/lang/Object;Les/wiyarmir/circuit/StepOutcome;Ljava/lang/Throwable;IIJ)V
@@ -82,6 +95,8 @@ public final class es/wiyarmir/circuit/CoreModelChecker$Builder {
 	public fun <init> (Ljava/lang/Object;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function3;)V
 	public final fun always (Ljava/lang/String;Lkotlin/jvm/functions/Function1;)Les/wiyarmir/circuit/CoreModelChecker$Builder;
 	public final fun build ()Les/wiyarmir/circuit/CoreModelChecker;
+	public final fun fair (Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function3;)Les/wiyarmir/circuit/CoreModelChecker$Builder;
+	public final fun leadsTo (Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;)Les/wiyarmir/circuit/CoreModelChecker$Builder;
 	public final fun maxStates (I)Les/wiyarmir/circuit/CoreModelChecker$Builder;
 	public final fun maxTransitions (I)Les/wiyarmir/circuit/CoreModelChecker$Builder;
 	public final fun onStep (Ljava/lang/String;Lkotlin/jvm/functions/Function1;)Les/wiyarmir/circuit/CoreModelChecker$Builder;
