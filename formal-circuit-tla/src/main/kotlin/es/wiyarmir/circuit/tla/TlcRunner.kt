@@ -6,6 +6,16 @@ import java.nio.file.Path
 import kotlin.io.path.exists
 import kotlin.io.path.writeText
 
+/** One state in a parsed TLC counterexample trace. */
+public data class TlcTraceState(
+  /** 1-based TLC state number. */
+  public val index: Int,
+  /** Action label printed by TLC (e.g. `Initial predicate` or `Submit`), if present. */
+  public val action: String?,
+  /** Raw TLA+ variable assignments (`varName -> valueExpr`) printed for this state. */
+  public val assignments: Map<String, String>,
+)
+
 /** Result of running the TLA+ model checker (TLC) on a specification. */
 public sealed interface TlcResult {
   /** Combined stdout and stderr produced by TLC. */
@@ -43,12 +53,14 @@ public sealed interface TlcResult {
     public val violatedProperty: String?,
     override val output: String,
     override val exitCode: Int,
+    public val trace: List<TlcTraceState> = emptyList(),
   ) : Failed
 
   /** TLC found a counterexample violating a temporal (liveness) property. */
   public class LivenessViolated(
     override val output: String,
     override val exitCode: Int,
+    public val trace: List<TlcTraceState> = emptyList(),
   ) : Failed
 
   /** TLC failed to parse, configure, or evaluate the specification. */
@@ -249,13 +261,13 @@ public class TlcRunner(
         TlcResult.Passed(distinct, output, exitCode)
 
       exitCode == EXIT_VIOLATION_SAFETY && invariantMatch != null ->
-        TlcResult.SafetyViolated(invariantMatch.groupValues[1], output, exitCode)
+        TlcResult.SafetyViolated(invariantMatch.groupValues[1], output, exitCode, parseCounterexampleTrace(output))
 
       exitCode == EXIT_VIOLATION_DEADLOCK && output.contains("Error: Deadlock reached.") ->
-        TlcResult.SafetyViolated("Deadlock", output, exitCode)
+        TlcResult.SafetyViolated("Deadlock", output, exitCode, parseCounterexampleTrace(output))
 
       exitCode == EXIT_VIOLATION_LIVENESS && output.contains("Error: Temporal properties were violated.") ->
-        TlcResult.LivenessViolated(output, exitCode)
+        TlcResult.LivenessViolated(output, exitCode, parseCounterexampleTrace(output))
 
       else -> TlcResult.Error("TLC exited with code $exitCode", output, exitCode)
     }
@@ -268,6 +280,73 @@ public class TlcRunner(
     private val DISTINCT_STATES_RE = Regex("""([\d,]+) distinct states found""")
     private val INVARIANT_VIOLATED_RE =
       Regex("""Error: Invariant (\w+) is violated(?:\.| by the initial state:)""")
+    private val INITIAL_VIOLATION_RE =
+      Regex("""Error: Invariant \w+ is violated by the initial state:""")
+    private val STATE_HEADER_RE = Regex("""^State (\d+):(?:\s+<([^>]+)>)?(.*)$""")
+    private val LASSO_BACK_RE = Regex("""^Back to state \d+.*$""")
+    private val ASSIGNMENT_RE = Regex("""^(?:/\\\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$""")
+
+    /** Parses TLC's `State N: <Action>` counterexample blocks into typed [TlcTraceState] entries. */
+    public fun parseCounterexampleTrace(output: String): List<TlcTraceState> {
+      val states = mutableListOf<TlcTraceState>()
+      var currentIdx: Int? = null
+      var currentAction: String? = null
+      var currentMap = linkedMapOf<String, String>()
+      var lastVar: String? = null
+
+      fun flush() {
+        val idx = currentIdx ?: return
+        states += TlcTraceState(idx, currentAction, currentMap.toMap())
+        currentIdx = null
+        currentAction = null
+        currentMap = linkedMapOf()
+        lastVar = null
+      }
+
+      for (rawLine in output.lineSequence()) {
+        val trimmed = rawLine.trim()
+        val header = STATE_HEADER_RE.matchEntire(trimmed)
+        when {
+          INITIAL_VIOLATION_RE.containsMatchIn(trimmed) -> {
+            flush()
+            currentIdx = 1
+            currentAction = "Initial predicate"
+          }
+
+          LASSO_BACK_RE.matches(trimmed) -> flush()
+
+          header != null -> {
+            flush()
+            val tail = header.groupValues[3].trim()
+            if (tail != "Stuttering") {
+              currentIdx = header.groupValues[1].toInt()
+              currentAction = header.groupValues[2].takeIf { it.isNotBlank() }
+            }
+          }
+
+          currentIdx == null -> Unit
+
+          trimmed.isEmpty() -> flush()
+
+          else -> {
+            val assign = ASSIGNMENT_RE.matchEntire(trimmed)
+            if (assign != null) {
+              val key = assign.groupValues[1]
+              currentMap[key] = assign.groupValues[2].trim()
+              lastVar = key
+            } else {
+              val prev = lastVar
+              if (prev != null) {
+                val existing = currentMap[prev].orEmpty()
+                currentMap[prev] = if (existing.isEmpty()) trimmed else "$existing $trimmed"
+              }
+            }
+          }
+        }
+      }
+      flush()
+      return states
+    }
 
     /** Resolves `tla2tools.jar` from system property `formalCircuit.tla2toolsJar`. */
     public fun fromSystemProperty(): TlcRunner {

@@ -15,6 +15,8 @@ public object BundledTlaContracts {
   public val moduleNames: List<String> = listOf(
     "CircuitPresenterContract",
     "SingleFlightContract",
+    "StaleQuoteContract",
+    "SessionLogoutContract",
   )
 
   /** Copies all bundled `.tla` contract modules into [targetDir]. */

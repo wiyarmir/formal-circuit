@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.writeText
+import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
@@ -131,5 +132,141 @@ class ContractsAndVerdictTest {
     assertIs<ContractVerdictFailure.PristineFailed>(
       assertIs<Either.Left<ContractVerdictFailure>>(evaluateContractVerdict(safetyHit, safetyHit, witnessHit)).value,
     )
+  }
+
+  @Test
+  fun `bundled StaleQuoteContract and SessionLogoutContract verify with structured TLC counterexample trace`() {
+    val runner = TlcRunner.fromSystemProperty()
+    val dir = Files.createTempDirectory("formal-circuit-catalogue-test")
+    try {
+      val spec = dir.resolve("CatalogueSpec.tla")
+      spec.writeText(
+        """
+        ---- MODULE CatalogueSpec ----
+        EXTENDS StaleQuoteContract, SessionLogoutContract, Naturals
+
+        VARIABLES latestQuote, confirmedQuote, signedOut, hasToken
+
+        Init ==
+          /\ latestQuote = 100
+          /\ confirmedQuote = 0
+          /\ signedOut = FALSE
+          /\ hasToken = TRUE
+
+        PriceChange ==
+          /\ latestQuote = 100
+          /\ confirmedQuote = 0
+          /\ latestQuote' = 105
+          /\ UNCHANGED <<confirmedQuote, signedOut, hasToken>>
+
+        SafeConfirm ==
+          /\ confirmedQuote = 0
+          /\ confirmedQuote' = latestQuote
+          /\ UNCHANGED <<latestQuote, signedOut, hasToken>>
+
+        StaleFaultConfirm ==
+          /\ confirmedQuote = 0
+          /\ latestQuote = 105
+          /\ confirmedQuote' = 100
+          /\ UNCHANGED <<latestQuote, signedOut, hasToken>>
+
+        SignOut ==
+          /\ ~signedOut
+          /\ signedOut' = TRUE
+          /\ hasToken' = FALSE
+          /\ UNCHANGED <<latestQuote, confirmedQuote>>
+
+        SafeNext == PriceChange \/ SafeConfirm \/ SignOut
+        FaultNext == PriceChange \/ StaleFaultConfirm \/ SignOut
+
+        Safety ==
+          /\ NoStaleConfirmation(confirmedQuote, latestQuote, 0)
+          /\ NoCredentialsAfterSignOut(signedOut, hasToken)
+
+        WitnessNotSignedOut == ~signedOut
+        ====
+        """.trimIndent() + "\n",
+      )
+
+      val pristineCfg = dir.resolve("pristine.cfg").apply {
+        writeText(
+          """
+          INIT Init
+          NEXT SafeNext
+          INVARIANT Safety
+          """.trimIndent() + "\n",
+        )
+      }
+      val faultCfg = dir.resolve("fault.cfg").apply {
+        writeText(
+          """
+          INIT Init
+          NEXT FaultNext
+          INVARIANT Safety
+          """.trimIndent() + "\n",
+        )
+      }
+      val witnessCfg = dir.resolve("witness.cfg").apply {
+        writeText(
+          """
+          INIT Init
+          NEXT SafeNext
+          INVARIANT WitnessNotSignedOut
+          """.trimIndent() + "\n",
+        )
+      }
+
+      val verified = assertIs<Either.Right<VerifiedContract>>(
+        runner.verifyContract(
+          pristineSpec = spec,
+          pristineCfg = pristineCfg,
+          faultSpec = spec,
+          faultCfg = faultCfg,
+          witnessSpec = spec,
+          witnessCfg = witnessCfg,
+          expectedFaultProperty = "Safety",
+          expectedWitnessInvariant = "WitnessNotSignedOut",
+          checkDeadlock = false,
+        ),
+      ).value
+
+      val fault = assertIs<TlcResult.SafetyViolated>(verified.fault)
+      assertTrue(fault.trace.size >= 3, "Expected at least 3 trace states, got ${fault.trace}")
+      assertEquals(1, fault.trace.first().index)
+      assertEquals("100", fault.trace.first().assignments["latestQuote"])
+      assertEquals("100", fault.trace.last().assignments["confirmedQuote"])
+      assertEquals("105", fault.trace.last().assignments["latestQuote"])
+    } finally {
+      dir.toFile().deleteRecursively()
+    }
+  }
+
+  @Test
+  fun `parseCounterexampleTrace handles initial-state violations, multiline RHS, stuttering, and lassos`() {
+    val initialOut = """
+      Error: Invariant Safety is violated by the initial state:
+      /\ signedOut = TRUE
+      /\ hasToken = TRUE
+      /\ payload =
+         [a |-> 1, b |-> 2]
+    """.trimIndent()
+    val initTrace = TlcRunner.parseCounterexampleTrace(initialOut)
+    assertEquals(1, initTrace.size)
+    assertEquals("Initial predicate", initTrace[0].action)
+    assertEquals("TRUE", initTrace[0].assignments["signedOut"])
+    assertEquals("[a |-> 1, b |-> 2]", initTrace[0].assignments["payload"])
+
+    val lassoOut = """
+      State 1: <Initial predicate>
+      /\ x = 0
+      State 2: <Step line 10, col 1 of module Foo>
+      /\ x = 1
+      Back to state 1: <Initial predicate>
+      State 3: Stuttering
+    """.trimIndent()
+    val lassoTrace = TlcRunner.parseCounterexampleTrace(lassoOut)
+    assertEquals(2, lassoTrace.size)
+    assertEquals("0", lassoTrace[0].assignments["x"])
+    assertEquals("1", lassoTrace[1].assignments["x"])
   }
 }
