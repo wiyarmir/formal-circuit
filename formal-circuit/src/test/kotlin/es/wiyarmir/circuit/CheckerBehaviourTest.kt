@@ -13,6 +13,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.yield
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -102,6 +103,66 @@ class CheckerBehaviourTest {
       .action("Wait") { _, _ -> Thread.sleep(50) }
       .invariant("still 0") { _, s -> assertEquals(0, s.n) }
       .build().check()
-    assertEquals(null, result.failure, result.failure?.toString())
+    result.assertPassed()
+  }
+
+  @Test
+  fun `repeated actions expand with numbered labels and catch double-tap`() {
+    class TapEnv {
+      var taps = 0
+    }
+    val checker = SuspendModelChecker.forCode { TapEnv() }
+      .action("Tap", repeat = 2) { it.taps++ }
+      .invariant("at most one tap") { assertTrue(it.taps <= 1) }
+      .build()
+    val result = checker.check()
+    val failure = assertNotNull(result.failure)
+    assertEquals(listOf("Tap#1", "Tap#2"), failure.trace)
+    assertFailsWith<AssertionError> { result.assertPassed() }
+  }
+
+  @Test
+  fun `maxRuns truncates exploration and assertPassed rejects truncation`() {
+    val result = SuspendModelChecker.forCode { Unit }
+      .action("Step", repeat = 4) { }
+      .maxRuns(5)
+      .build()
+      .check()
+    assertEquals(null, result.failure)
+    assertEquals(5, result.runs)
+    assertTrue(result.truncated)
+    assertFailsWith<AssertionError> { result.assertPassed() }
+  }
+
+  @Test
+  fun `repeat and maxRuns reject non-positive values and keep duplicate checks atomic`() {
+    assertFailsWith<IllegalArgumentException> {
+      SuspendModelChecker.forCode { Unit }.action("Tap", repeat = 0) { }
+    }
+    assertFailsWith<IllegalArgumentException> {
+      SuspendModelChecker.forCode { Unit }.maxRuns(0)
+    }
+
+    // repeat == 1 uses exact label; clashing repeat leaves builder unmodified
+    val builder = SuspendModelChecker.forCode { Unit }.action("Tap#2", repeat = 1) { }
+    assertFailsWith<IllegalArgumentException> { builder.action("Tap", repeat = 3) { } }
+    // Tap#1 was not partially registered
+    builder.action("Tap#1") { }
+    builder.build().check().assertPassed()
+
+    // CircuitModelChecker.maxRuns truncates cleanly
+    val circuitTruncated = CircuitModelChecker.forPresenter(::Env) {
+      object : Presenter<Count> {
+        @Composable
+        override fun present(): Count = Count(0)
+      }
+    }
+      .action("Step", repeat = 4) { _, _ -> }
+      .maxRuns(3)
+      .build()
+      .check()
+    assertEquals(3, circuitTruncated.runs)
+    assertTrue(circuitTruncated.truncated)
+    assertFailsWith<AssertionError> { circuitTruncated.assertPassed() }
   }
 }

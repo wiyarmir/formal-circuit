@@ -22,9 +22,11 @@ internal class PrefixOutcome<S>(
 internal fun <S> exploreBreadthFirst(
   n: Int,
   deduplicate: Boolean = false,
+  maxRuns: Int? = null,
   run: (prefix: List<Int>, full: Boolean) -> PrefixOutcome<S>,
 ): ExplorationResult<S> {
   if (deduplicate) require(n <= MAX_BITMASK_ACTIONS) { "fingerprinting supports at most $MAX_BITMASK_ACTIONS actions" }
+  if (maxRuns != null) require(maxRuns > 0) { "maxRuns must be positive" }
   val start = System.nanoTime()
   var runs = 0
   var complete = 0
@@ -35,6 +37,9 @@ internal fun <S> exploreBreadthFirst(
     val next = mutableListOf<List<Int>>()
     val seen = if (deduplicate && k < n) HashSet<Pair<Long, Any?>>() else null
     for (prefix in frontier) {
+      if (maxRuns != null && runs >= maxRuns) {
+        return ExplorationResult(runs, complete, states, elapsed(start), null, pruned, truncated = true)
+      }
       val outcome = run(prefix, k == n)
       runs++
       states += outcome.statesSeen

@@ -75,6 +75,8 @@ public class Failure<S>(
  * @property failure The shortest failing trace found, or `null` if all explored runs passed.
  * @property prunedBranches Number of prefix branches pruned because an earlier prefix with the same
  *   executed action set reached an equal state fingerprint.
+ * @property truncated `true` if exploration stopped early because `maxRuns` was reached before all
+ *   prefixes were explored.
  */
 public class ExplorationResult<S>(
   public val runs: Int,
@@ -83,7 +85,32 @@ public class ExplorationResult<S>(
   public val durationMs: Long,
   public val failure: Failure<S>?,
   public val prunedBranches: Int = 0,
-)
+  public val truncated: Boolean = false,
+) {
+  /** Binary-compatible constructor for callers compiled against 0.1.0. */
+  public constructor(
+    runs: Int,
+    completeOrderings: Int,
+    statesSeen: Int,
+    durationMs: Long,
+    failure: Failure<S>?,
+    prunedBranches: Int = 0,
+  ) : this(runs, completeOrderings, statesSeen, durationMs, failure, prunedBranches, truncated = false)
+
+  /**
+   * Throws an [AssertionError] with the formatted counterexample if [failure] is non-null, or if
+   * exploration was [truncated] before finishing all orderings. Returns `this` on a complete pass.
+   */
+  public fun assertPassed(): ExplorationResult<S> {
+    failure?.let { throw AssertionError(it.toString(), it.cause) }
+    if (truncated) {
+      throw AssertionError(
+        "Exploration stopped early after $runs runs (maxRuns reached) before finishing all orderings",
+      )
+    }
+    return this
+  }
+}
 
 /**
  * Thrown when a declared invariant, eventuality, or settling check fails.
@@ -110,6 +137,7 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
   private val eventually: List<Pair<String, (Env, List<S>) -> Unit>>,
   private val timeout: Duration,
   private val fingerprint: ((Env, S?) -> Any?)?,
+  private val maxRuns: Int?,
 ) {
   /** Builder for [CircuitModelChecker]. */
   public class Builder<Env, S : CircuitUiState>(
@@ -121,11 +149,23 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
     private val eventually = mutableListOf<Pair<String, (Env, List<S>) -> Unit>>()
     private var timeout = 10.seconds
     private var fingerprint: ((Env, S?) -> Any?)? = null
+    private var maxRuns: Int? = null
 
     /** Registers a step to include in every explored ordering. Labels must be unique. */
     public fun action(label: String, run: suspend (env: Env, state: S) -> Unit): Builder<Env, S> = apply {
       require(actions.none { it.label == label }) { "duplicate action label $label" }
       actions += Action(label, run)
+    }
+
+    /**
+     * Registers [repeat] copies of the same step (`label` when `repeat == 1`, or `"$label#1"` ..
+     * `"$label#$repeat"` when `repeat > 1`). Useful for double-taps and retries.
+     */
+    public fun action(label: String, repeat: Int, run: suspend (env: Env, state: S) -> Unit): Builder<Env, S> = apply {
+      require(repeat >= 1) { "repeat must be at least 1" }
+      val labels = if (repeat == 1) listOf(label) else (1..repeat).map { "$label#$it" }
+      labels.forEach { l -> require(actions.none { it.label == l }) { "duplicate action label $l" } }
+      labels.forEach { l -> actions += Action(l, run) }
     }
 
     /** Registers a safety invariant checked on every emitted state and after every action. */
@@ -158,6 +198,15 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
     /** Sets the per-action timeout. Defaults to 10 seconds. */
     public fun timeout(duration: Duration): Builder<Env, S> = apply { timeout = duration }
 
+    /**
+     * Caps total prefix and full runs executed by [check]. When hit, [check] returns an
+     * [ExplorationResult] with [ExplorationResult.truncated] set to `true` (never a silent pass).
+     */
+    public fun maxRuns(limit: Int): Builder<Env, S> = apply {
+      require(limit > 0) { "maxRuns must be positive" }
+      maxRuns = limit
+    }
+
     /** Builds an immutable [CircuitModelChecker]. */
     public fun build(): CircuitModelChecker<Env, S> {
       require(fingerprint == null || eventually.isEmpty()) {
@@ -171,6 +220,7 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
         eventually = eventually.toList(),
         timeout = timeout,
         fingerprint = fingerprint,
+        maxRuns = maxRuns,
       )
     }
   }
@@ -182,6 +232,7 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
   public fun check(): ExplorationResult<S> = exploreBreadthFirst(
     n = actions.size,
     deduplicate = fingerprint != null,
+    maxRuns = maxRuns,
   ) { prefix, full ->
     val outcome = run(prefix.map { actions[it] }, checkEventually = full)
     PrefixOutcome(outcome.history.size, outcome.failure, outcome.fingerprint)

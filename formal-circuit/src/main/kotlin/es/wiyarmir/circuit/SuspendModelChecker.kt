@@ -22,6 +22,7 @@ public class SuspendModelChecker<Env> private constructor(
   private val invariants: List<Pair<String, (Env) -> Unit>>,
   private val eventually: List<Pair<String, (Env) -> Unit>>,
   private val fingerprint: ((Env) -> Any?)?,
+  private val maxRuns: Int?,
 ) {
   /** Builder for [SuspendModelChecker]. */
   public class Builder<Env>(private val env: (CoroutineScope) -> Env) {
@@ -29,11 +30,23 @@ public class SuspendModelChecker<Env> private constructor(
     private val invariants = mutableListOf<Pair<String, (Env) -> Unit>>()
     private val eventually = mutableListOf<Pair<String, (Env) -> Unit>>()
     private var fingerprint: ((Env) -> Any?)? = null
+    private var maxRuns: Int? = null
 
     /** Registers a step to launch in every explored ordering. Labels must be unique. */
     public fun action(label: String, run: suspend (env: Env) -> Unit): Builder<Env> = apply {
       require(actions.none { it.first == label }) { "duplicate action label $label" }
       actions += label to run
+    }
+
+    /**
+     * Registers [repeat] copies of the same step (`label` when `repeat == 1`, or `"$label#1"` ..
+     * `"$label#$repeat"` when `repeat > 1`).
+     */
+    public fun action(label: String, repeat: Int, run: suspend (env: Env) -> Unit): Builder<Env> = apply {
+      require(repeat >= 1) { "repeat must be at least 1" }
+      val labels = if (repeat == 1) listOf(label) else (1..repeat).map { "$label#$it" }
+      labels.forEach { l -> require(actions.none { it.first == l }) { "duplicate action label $l" } }
+      labels.forEach { l -> actions += l to run }
     }
 
     /** Registers a safety invariant checked at the start of each run and after every action. */
@@ -54,9 +67,18 @@ public class SuspendModelChecker<Env> private constructor(
       fingerprint = compute
     }
 
+    /**
+     * Caps total prefix and full runs executed by [check]. When hit, [check] returns an
+     * [ExplorationResult] with [ExplorationResult.truncated] set to `true` (never a silent pass).
+     */
+    public fun maxRuns(limit: Int): Builder<Env> = apply {
+      require(limit > 0) { "maxRuns must be positive" }
+      maxRuns = limit
+    }
+
     /** Builds an immutable [SuspendModelChecker]. */
     public fun build(): SuspendModelChecker<Env> =
-      SuspendModelChecker(env, actions.toList(), invariants.toList(), eventually.toList(), fingerprint)
+      SuspendModelChecker(env, actions.toList(), invariants.toList(), eventually.toList(), fingerprint, maxRuns)
   }
 
   /**
@@ -66,6 +88,7 @@ public class SuspendModelChecker<Env> private constructor(
   public fun check(): ExplorationResult<Env> = exploreBreadthFirst(
     n = actions.size,
     deduplicate = fingerprint != null,
+    maxRuns = maxRuns,
   ) { prefix, full ->
     val (failure, fp) = run(prefix.map { actions[it] }, full)
     PrefixOutcome(0, failure, fp)
