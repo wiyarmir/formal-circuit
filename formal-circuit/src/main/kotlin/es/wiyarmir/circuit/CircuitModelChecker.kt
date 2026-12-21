@@ -13,13 +13,14 @@ import kotlinx.coroutines.Delay
 import kotlinx.coroutines.DisposableHandle
 import kotlinx.coroutines.InternalCoroutinesApi
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonDisposableHandle
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import java.util.PriorityQueue
 import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -33,12 +34,13 @@ public class Action<Env, S : CircuitUiState> internal constructor(
   public val run: suspend (env: Env, state: S) -> Unit,
   internal val enabledWhen: (env: Env, state: S) -> Boolean = { _, _ -> true },
   internal val leavesScreen: Boolean = false,
+  internal val advanceTimeMs: Long? = null,
 ) {
   /** Creates a user-declared action with [label] and [run]. */
   public constructor(
     label: String,
     run: suspend (env: Env, state: S) -> Unit,
-  ) : this(label, run, enabledWhen = { _, _ -> true }, leavesScreen = false)
+  ) : this(label, run, enabledWhen = { _, _ -> true }, leavesScreen = false, advanceTimeMs = null)
 }
 
 /**
@@ -259,6 +261,30 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
     }
 
     /**
+     * Adds an action that advances the checker's virtual clock by [duration], firing any scheduled
+     * `delay` or `withTimeout` timers up to the new time in chronological order (settling between
+     * deadlines). Without any `advanceTime` action, virtual time stays at `0` and delays never fire.
+     */
+    public fun advanceTime(
+      label: String,
+      duration: Duration,
+      enabledWhen: (env: Env, state: S) -> Boolean = { _, _ -> true },
+    ): Builder<Env, S> = apply {
+      require(!duration.isNegative()) { "duration must be non-negative" }
+      require(duration.isFinite()) { "duration must be finite" }
+      require(duration == duration.inWholeMilliseconds.milliseconds) {
+        "advanceTime requires whole-millisecond precision (got $duration)"
+      }
+      require(actions.none { it.label == label }) { "duplicate action label $label" }
+      actions += Action(
+        label = label,
+        run = { _, _ -> },
+        enabledWhen = enabledWhen,
+        advanceTimeMs = duration.inWholeMilliseconds,
+      )
+    }
+
+    /**
      * Adds an action that requests cancellation of the presenter (as navigating away does), then
      * invokes [onLeave] on the per-run [Env] before settling. Later actions still run and can observe
      * state set in [onLeave].
@@ -298,6 +324,9 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
     public fun build(): CircuitModelChecker<Env, S> {
       require(fingerprint == null || eventually.isEmpty()) {
         "fingerprint pruning cannot be combined with history-based eventually checks"
+      }
+      require(fingerprint == null || actions.none { it.advanceTimeMs != null }) {
+        "fingerprint pruning cannot be combined with advanceTime actions"
       }
       return CircuitModelChecker(
         env = env,
@@ -402,8 +431,13 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
       for (step in steps) {
         val state = history.lastOrNull() ?: error("presenter produced no state")
         trace += step.label
-        if (step.leavesScreen) screen.cancel()
-        runAction(step, e, state)
+        val deltaMs = step.advanceTimeMs
+        if (deltaMs != null) {
+          dispatcher.advanceTimeBy(deltaMs) { settleAndCheck() }
+        } else {
+          if (step.leavesScreen) screen.cancel()
+          runAction(step, e, state)
+        }
         settleAndCheck()
       }
       val lastState = history.lastOrNull()
@@ -440,29 +474,98 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
   }
 }
 
-/** Queues every dispatch; the checker runs them one by one. Work that leaves it (IO, real delays) is not controlled. */
+/**
+ * Queues every dispatch and tracks a deterministic virtual clock for `delay` and `withTimeout`.
+ * Work that leaves this dispatcher (IO, real threads) is not controlled.
+ */
 @OptIn(InternalCoroutinesApi::class)
 internal class StepDispatcher : CoroutineDispatcher(), Delay {
+  private class ScheduledTimer(
+    val deadlineMs: Long,
+    val seq: Long,
+    val fire: () -> Unit,
+  ) : Comparable<ScheduledTimer> {
+    @Volatile
+    var cancelled: Boolean = false
+    override fun compareTo(other: ScheduledTimer): Int {
+      val cmp = deadlineMs.compareTo(other.deadlineMs)
+      return if (cmp != 0) cmp else seq.compareTo(other.seq)
+    }
+  }
+
   private val queue = ConcurrentLinkedQueue<Runnable>()
+  private val timers = PriorityQueue<ScheduledTimer>()
+  private var nowMs: Long = 0L
+  private var nextSeq: Long = 0L
 
   override fun dispatch(context: CoroutineContext, block: Runnable) {
     queue.add(block)
   }
 
-  // Time never advances: delayed work, withTimeout and debounce inside the presenter never fire.
-  override fun scheduleResumeAfterDelay(timeMillis: Long, continuation: CancellableContinuation<Unit>) = Unit
+  private fun computeDeadlineOrNull(delayMs: Long): Long? {
+    val clamped = delayMs.coerceAtLeast(0L)
+    return if (Long.MAX_VALUE - nowMs < clamped) null else nowMs + clamped
+  }
 
-  override fun invokeOnTimeout(timeMillis: Long, block: Runnable, context: CoroutineContext): DisposableHandle =
-    NonDisposableHandle
+  override fun scheduleResumeAfterDelay(timeMillis: Long, continuation: CancellableContinuation<Unit>) {
+    val deadline = computeDeadlineOrNull(timeMillis) ?: return
+    val timer = ScheduledTimer(deadline, nextSeq++) {
+      if (continuation.isActive) {
+        with(continuation) { resumeUndispatched(Unit) }
+      }
+    }
+    timers.add(timer)
+    continuation.invokeOnCancellation { timer.cancelled = true }
+  }
+
+  override fun invokeOnTimeout(timeMillis: Long, block: Runnable, context: CoroutineContext): DisposableHandle {
+    val deadline = computeDeadlineOrNull(timeMillis) ?: return DisposableHandle {}
+    val timer = ScheduledTimer(deadline, nextSeq++) { block.run() }
+    timers.add(timer)
+    return DisposableHandle { timer.cancelled = true }
+  }
+
+  /**
+   * Advances virtual time by [deltaMs], firing every uncancelled timer due at or before the target
+   * timestamp in chronological order and invoking [settleStep] after each deadline batch.
+   */
+  fun advanceTimeBy(deltaMs: Long, settleStep: () -> Unit) {
+    val target = computeDeadlineOrNull(deltaMs)
+      ?: throw IllegalStateException("virtual clock overflow advancing by ${deltaMs}ms from ${nowMs}ms")
+    var ticks = 0
+    while (true) {
+      while (timers.peek()?.cancelled == true) timers.poll()
+      val next = timers.peek()
+      if (next == null || next.deadlineMs > target) break
+      ticks++
+      if (ticks > MAX_TIMER_TICKS) {
+        throw PropertyViolation("settles", IllegalStateException("over $MAX_TIMER_TICKS timer ticks in advanceTime"))
+      }
+      val currentDeadline = next.deadlineMs
+      nowMs = currentDeadline
+      while (timers.peek()?.deadlineMs == currentDeadline) {
+        val t = timers.poll()
+        if (!t.cancelled) {
+          queue.add(Runnable { if (!t.cancelled) t.fire() })
+        }
+      }
+      settleStep()
+    }
+    nowMs = target
+  }
 
   fun runOne(): Boolean = queue.poll()?.run()?.let { true } ?: false
 
   /** Lets cancelled coroutines finish unwinding; bounded so a busy presenter can't hang teardown. */
   fun drain() {
-    repeat(MAX_DRAIN) { if (!runOne()) return }
+    for (i in 0 until MAX_DRAIN) {
+      if (!runOne()) break
+    }
+    timers.clear()
   }
 
   private companion object {
     const val MAX_DRAIN = 10_000
+    const val MAX_TIMER_TICKS = 10_000
   }
 }
