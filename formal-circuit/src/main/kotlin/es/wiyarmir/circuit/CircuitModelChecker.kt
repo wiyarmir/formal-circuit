@@ -200,7 +200,7 @@ public class PropertyViolation(
  * after every step. Each run builds a fresh [Env] and [Presenter], so runs share nothing.
  */
 public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
-  private val env: () -> Env,
+  private val env: (CoroutineDispatcher) -> Env,
   private val presenter: (Env) -> Presenter<S>,
   private val actions: List<Action<Env, S>>,
   private val invariants: List<Pair<String, (Env, S) -> Unit>>,
@@ -237,9 +237,14 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
   /** Builder for [CircuitModelChecker]. */
   @Suppress("TooManyFunctions")
   public class Builder<Env, S : CircuitUiState>(
-    private val env: () -> Env,
+    private val env: (CoroutineDispatcher) -> Env,
     private val presenter: (Env) -> Presenter<S>,
   ) {
+    /** Creates a builder whose [env] factory does not need the checker's dispatcher. */
+    public constructor(
+      env: () -> Env,
+      presenter: (Env) -> Presenter<S>,
+    ) : this({ _ -> env() }, presenter)
     private val actions = mutableListOf<Action<Env, S>>()
     private val invariants = mutableListOf<Pair<String, (Env, S) -> Unit>>()
     private val eventually = mutableListOf<Pair<String, (Env, List<S>) -> Unit>>()
@@ -494,7 +499,7 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
     var leftScreen = false
     var retainedRegistry = RetainedStateRegistry(CanRetainChecker { retaining })
     try {
-      val e = env()
+      val e = env(dispatcher)
 
       val prevAbstract = arrayOfNulls<Any?>(refinements.size)
       var refinementsInitialized = false
@@ -618,6 +623,17 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
     /** Starts building a checker for a Circuit [Presenter] paired with a fresh per-run [Env]. */
     public fun <Env, S : CircuitUiState> forPresenter(
       env: () -> Env,
+      presenter: (Env) -> Presenter<S>,
+    ): Builder<Env, S> = Builder({ _ -> env() }, presenter)
+
+    /**
+     * Starts building a checker for a Circuit [Presenter] whose [Env] receives the checker's
+     * deterministic stepped [CoroutineDispatcher] (e.g. to pass as an injected IO dispatcher or
+     * build a background `CoroutineScope` governed by [Builder.advanceTime]). Note: custom scopes
+     * created from this dispatcher do not inherit the checker's `CoroutineExceptionHandler`.
+     */
+    public fun <Env, S : CircuitUiState> forPresenterWithDispatcher(
+      env: (CoroutineDispatcher) -> Env,
       presenter: (Env) -> Presenter<S>,
     ): Builder<Env, S> = Builder(env, presenter)
   }

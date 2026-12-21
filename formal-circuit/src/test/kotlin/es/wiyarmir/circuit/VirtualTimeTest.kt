@@ -8,6 +8,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.slack.circuit.runtime.CircuitUiState
 import com.slack.circuit.runtime.presenter.Presenter
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
@@ -169,5 +170,42 @@ class VirtualTimeTest {
 
     val violated = assertIs<ExplorationResult.Violated<QuoteEnv>>(result)
     assertEquals("never orders after quote expires", violated.failure.property)
+  }
+
+  @Test
+  fun `forPresenterWithDispatcher drives injected IO dispatcher delays with advanceTime`() {
+    class PollEnv(val ioDispatcher: CoroutineDispatcher) {
+      val bgScope = CoroutineScope(ioDispatcher)
+      var polls = 0
+    }
+
+    CircuitModelChecker.forPresenterWithDispatcher(::PollEnv) { env ->
+      object : Presenter<CountdownState> {
+        @Composable
+        override fun present(): CountdownState {
+          LaunchedEffect(Unit) {
+            val job = env.bgScope.launch(env.ioDispatcher) {
+              while (true) {
+                env.polls++
+                delay(5.seconds)
+              }
+            }
+            try {
+              kotlinx.coroutines.awaitCancellation()
+            } finally {
+              job.cancel()
+            }
+          }
+          return CountdownState(env.polls)
+        }
+      }
+    }
+      .advanceTime("Poll10s", 10.seconds)
+      .leaveScreen()
+      .invariant("polls bounded to 3 within 10s") { env, _ -> assertTrue(env.polls <= 3) }
+      .cover("polled 3 times at 0s, 5s, 10s before leaving") { env, _ -> env.polls == 3 }
+      .build()
+      .check()
+      .assertPassed()
   }
 }
