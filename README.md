@@ -13,7 +13,7 @@ Bounded and finite-state model checking for [Slack Circuit](https://github.com/s
 ## Quick example
 
 ```kotlin
-// From src/test/kotlin/es/wiyarmir/circuit/QuoteConfirmTest.kt
+// From formal-circuit/src/test/kotlin/es/wiyarmir/circuit/QuoteConfirmTest.kt
 val checker = CircuitModelChecker.forPresenter(::Env) { env -> RacyPresenter(env) }
   .action("Price(100)") { env, _ -> env.prices.value = 100.0 }
   .action("Price(105)") { env, _ -> env.prices.value = 105.0 }
@@ -37,6 +37,7 @@ println(checker.check().failure)
 - [Architecture & Product Decisions](docs/decisions.md) — scope, honest-claims policy, toolchain, and why Optics/STM were skipped.
 - [Publishing](docs/publishing.md) — Sonatype Central snapshots and 1-click releases (`es.wiyarmir.circuit:formal-circuit`).
 - [Changelog](CHANGELOG.md)
+- [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
 ## Limits
 
@@ -48,8 +49,8 @@ println(checker.check().failure)
 Requires JDK 21+ (CI builds on JDK 25; published bytecode targets JVM 21):
 
 ```bash
-./gradlew check                 # tests, detekt, Kotlin ABI check, and :formal-circuit-tla TLC checks
-./gradlew publishToMavenLocal   # installs es.wiyarmir.circuit:formal-circuit to ~/.m2
+./gradlew check                                 # tests, detekt, Kotlin ABI check, and :formal-circuit-tla TLC checks
+./gradlew :formal-circuit:publishToMavenLocal   # installs es.wiyarmir.circuit:formal-circuit to ~/.m2
 ```
 
 ## License

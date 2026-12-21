@@ -53,7 +53,7 @@ jobs:
 
       - name: Check & Dry-Run Publish
         if: inputs.dry_run
-        run: ./gradlew check publishToMavenLocal -PVERSION_NAME="$RELEASE_VERSION" --stacktrace
+        run: ./gradlew check :formal-circuit:publishToMavenLocal -PVERSION_NAME="$RELEASE_VERSION" --stacktrace
 
       - name: Check & Publish Release to Maven Central
         if: ${{ !inputs.dry_run }}
@@ -62,7 +62,7 @@ jobs:
           ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
           ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.SIGNING_KEY }}
           ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.SIGNING_KEY_PASSWORD }}
-        run: ./gradlew check publishToMavenCentral -PVERSION_NAME="$RELEASE_VERSION" --no-configuration-cache --stacktrace
+        run: ./gradlew check :formal-circuit:publishToMavenCentral -PVERSION_NAME="$RELEASE_VERSION" --no-configuration-cache --stacktrace
 
       - name: Create GitHub Release and Tag
         if: ${{ !inputs.dry_run }}

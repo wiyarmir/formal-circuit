@@ -22,6 +22,11 @@ repositories {
 dependencies {
   testImplementation("es.wiyarmir.circuit:formal-circuit:0.1.0-SNAPSHOT")
 }
+
+// Optional while iterating on snapshots: bypass Gradle's 24h changing-module cache.
+configurations.all {
+  resolutionStrategy.cacheChangingModulesFor(0, "seconds")
+}
 ```
 
 Requirements: JVM 21+ runtime for tests (bytecode targets JVM 21), Kotlin 2.5+, Circuit 0.40+, Molecule 2.3+, Arrow 2.4+.
