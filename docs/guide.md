@@ -1,0 +1,145 @@
+# Getting Started with `formal-circuit` (10-Minute Guide)
+
+`formal-circuit` gives you two levels of model checking in plain Kotlin, plus an experimental TLA+ module:
+
+1. **Bounded ordering exploration** (`CircuitModelChecker`, `SuspendModelChecker`) — runs your **real** Circuit `Presenter` or `suspend` use case on a single-threaded stepped dispatcher and tries every ordering of a declared finite set of actions.
+2. **Finite-state core checking** (`CoreModelChecker`) — exhaustively explores every reachable state and edge of a pure Arrow `Raise`/`Either` transition function, checking safety invariants and weak-fairness `leadsTo` liveness properties.
+
+Neither level proves unrestricted correctness for all inputs. Each tells you exactly what was checked and prints the shortest counterexample when a property fails.
+
+---
+
+## 1. Add the dependency
+
+For snapshots from Sonatype Central:
+
+```kotlin
+repositories {
+  mavenCentral()
+  maven("https://central.sonatype.com/repository/maven-snapshots/")
+}
+
+dependencies {
+  testImplementation("es.wiyarmir.circuit:formal-circuit:0.1.0-SNAPSHOT")
+}
+```
+
+Requirements: JVM 21+ runtime for tests (bytecode targets JVM 21), Kotlin 2.5+, Circuit 0.40+, Molecule 2.3+, Arrow 2.4+.
+
+---
+
+## 2. Your first check on a real Circuit presenter
+
+Put all mutable test doubles (fake flows, `CompletableDeferred` call gates, recorded side effects) into a fresh per-run `Env`:
+
+```kotlin
+class Env {
+  val prices = MutableStateFlow<Double?>(null)
+  val orderCall = CompletableDeferred<Unit>()
+  val pricesShownAtTap = mutableListOf<Double>()
+  val orders = mutableListOf<Double>()
+}
+
+val checker = CircuitModelChecker.forPresenter(::Env, ::MyQuotePresenter)
+  .action("Price(100)") { env, _ -> env.prices.value = 100.0 }
+  .action("Price(105)") { env, _ -> env.prices.value = 105.0 }
+  .action("TapBuy") { env, state ->
+    state.price?.let { env.pricesShownAtTap += it }
+    state.eventSink(Buy)
+  }
+  .action("OrderReturns") { env, _ -> env.orderCall.complete(Unit) }
+  .leaveScreen()
+  .invariant("order at a price the user saw when tapping") { env, _ ->
+    env.orders.forEach { assertTrue(it in env.pricesShownAtTap, "ordered at $it, saw ${env.pricesShownAtTap}") }
+  }
+  .build()
+
+val result = checker.check()
+assertNull(result.failure, result.failure?.toString())
+```
+
+### How to model inputs
+
+- **Streams:** use `MutableStateFlow` or `MutableSharedFlow(replay = 1)` in `Env`; each `.action(...)` emits one value.
+- **Suspend calls:** gate them with `CompletableDeferred<T>` in `Env`. One action starts the operation (e.g. tapping a button); another completes the deferred with success or failure.
+- **Repeated inputs:** each declared action runs once per ordering. To test a double-tap, declare `"Tap#1"` and `"Tap#2"`.
+- **Navigation away:** call `.leaveScreen()` to dispose the presenter composition mid-run while later actions still fire.
+- **Plain `suspend` code (use cases, repositories, SDK wrappers):** use `SuspendModelChecker.forCode { scope -> Env(scope) }` and pass `scope` as your IO scope/dispatcher.
+
+### How to read and replay a counterexample
+
+When a property fails, `result.failure.toString()` prints the shortest action sequence found and a one-line replay call:
+
+```text
+'order at a price the user saw when tapping' violated after Price(100) → TapBuy → Price(105) → OrderReturns: ordered at 105.0, saw [100.0]
+last state: State(price=105.0, submitting=false, done=true, ...)
+@Test fun replay() = checker.replay("Price(100)", "TapBuy", "Price(105)", "OrderReturns")
+```
+
+Paste `checker.replay(...)` into a JUnit test to step through that exact ordering in a debugger.
+
+### Optional state fingerprinting
+
+If your bounded run has 6–7 actions and many prefixes converge to the same observable state, supply `.fingerprint { env, state -> ... }` (an immutable value without lambdas) to prune duplicate branches at the same depth. Fingerprinting cannot be combined with history-based `eventually` checks, and is only as sound as the state your fingerprint captures.
+
+---
+
+## 3. Exhaustive finite-state checking with Arrow `Raise`/`Either`
+
+When you want to check **all** reachable states (not just one occurrence of each action) — or check temporal liveness (`leadsTo`) — extract the decision logic into a pure reducer:
+
+```kotlin
+fun Raise<BuyRejected>.reduce(s: BuyCore, input: BuyInput): Transition<BuyCore, BuyEffect> = when (input) {
+  BuyInput.Tap -> {
+    ensure(!s.inFlight) { BuyRejected.AlreadySubmitting }
+    ensure(!s.navigated) { BuyRejected.AlreadyNavigated }
+    val rate = ensureNotNull(s.rate) { BuyRejected.RatesUnavailable }
+    Transition(s.copy(inFlight = true), listOf(BuyEffect.Compute(rate)))
+  }
+  // ...
+}
+
+val result = CoreModelChecker.forReducer(BuyCore(), ::enabledInputs) { s, i -> reduce(s, i) }
+  .always("never in-flight without rates") { s -> assertTrue(!(s.inFlight && s.rate == null)) }
+  .onStep("second tap while in-flight is rejected") { step ->
+    if (step.from.inFlight && step.input == BuyInput.Tap) {
+      assertEquals(Either.Left(BuyRejected.AlreadySubmitting), step.outcome)
+    }
+  }
+  .fair("compute resolves", enabled = { it.inFlight }, taken = { _, i, _ -> i is BuyInput.ComputeDone })
+  .leadsTo("in-flight resolves", trigger = { it.inFlight }, goal = { !it.inFlight })
+  .build()
+  .check()
+
+assertIs<CoreCheckResult.Exhausted<*, *, *, *>>(result)
+```
+
+- `always` checks every reachable state.
+- `onStep` checks every transition **before** state deduplication, distinguishing `Either.Left` rejections from `Either.Right` no-ops and inspecting emitted `Transition.effects`.
+- `leadsTo` checks temporal progress under declared weak-fairness assumptions (`fair`), returning `CoreCheckResult.LivenessViolated(prefix, cycle, cycleStartState)` on deadlock (empty `cycle`) or fair starvation lasso (non-empty `cycle`).
+- If `maxStates`, `maxTransitions`, or `timeout` is hit, `check()` returns `CoreCheckResult.Inconclusive` — never a silent pass.
+
+---
+
+## 4. Test convention: prove every property can fail
+
+A property you have never seen fail can pass vacuously. For every invariant or `leadsTo` property you write, pair it with a negative-control test (a broken variant with a guard removed or reordered) and assert that the checker catches it on the expected property name.
+
+---
+
+## 5. Limits (read before trusting a pass)
+
+- **Bounded exploration (`CircuitModelChecker`, `SuspendModelChecker`):**
+  - Explores only the declared finite actions (each once) in FIFO coroutine order on the checker's dispatcher.
+  - Work that escapes to `Dispatchers.IO`, real threads, or wall-clock time is not controlled.
+  - Time never advances on the checker's dispatcher: `delay`, `withTimeout`, and `debounce` inside the presenter never fire.
+  - After each action the checker runs queued work until idle, capped at 100 rounds of at most 10,000 tasks (failing as `'settles'` if exceeded). Multiple snapshot writes between two rounds coalesce into one emitted state, as within one frame.
+  - Presenter work runs only between actions; an action that waits on the presenter times out and fails with its own label.
+  - Circuit runtime pieces (`rememberRetained`, `Navigator`, composition locals) need fakes or a wrapper in `Env`.
+  - Each BFS breadth level is held in memory and action count scales factorially (`~e·n!` without fingerprinting); keep `n <= 7`.
+- **Finite-state core (`CoreModelChecker`):**
+  - Exhaustive only over the declared finite state/input domain and effect model.
+  - The Compose shell, effect interpreter, and real coroutine scheduling remain outside the reducer.
+  - Non-terminal states with outgoing edges are assumed not to stutter forever during `leadsTo` checks; only terminal states with no outgoing edges are reported as deadlocks.
+- **Experimental TLA+ module (`:formal-circuit-tla`):**
+  - Trace conformance checks finite-prefix compatibility (a witness reaching the final observation); it does not prove implementation liveness or cover unrecorded behaviors.

@@ -2,21 +2,18 @@
 
 [![CI](https://github.com/wiyarmir/formal-circuit/actions/workflows/ci.yml/badge.svg)](https://github.com/wiyarmir/formal-circuit/actions/workflows/ci.yml)
 
-> **Experimental.** API and behaviour will change. Not published to any repository.
+> **Experimental (`0.x`).** API and behavior may change before `1.0.0`.
 
-Bounded model checking of real [Circuit](https://github.com/slackhq/circuit) presenters, plus an experimental
-TLA+ track (in progress). It runs your real `Presenter` under [Molecule](https://github.com/cashapp/molecule)
-on a dispatcher it steps one task at a time, tries every ordering of the actions you declare, and checks your
-properties on every state. When one breaks it prints the shortest ordering it found as a one-line replay
-test. A pass means no ordering of the declared actions broke a property; it proves nothing beyond that bound.
+Bounded and finite-state model checking for [Slack Circuit](https://github.com/slackhq/circuit) presenters and Kotlin `suspend` code, with first-class [Arrow](https://arrow-kt.io/) `Raise`/`Either` support and an experimental TLA+ module (`:formal-circuit-tla`).
 
-The idea comes from [react-tla](https://github.com/kitten/react-tla), which checks React code against a TLA+
-model of React.
+- **Bounded exploration (`CircuitModelChecker`, `SuspendModelChecker`):** runs your real `Presenter` (under [Molecule](https://github.com/cashapp/molecule)) or `suspend` use case on a single-threaded stepped dispatcher, tries every ordering of your declared actions breadth-first, checks invariants on each emitted state and after each action, and prints the shortest failing ordering as a one-line replay test. A pass means no ordering of the declared actions broke a property under FIFO dispatch; it proves nothing beyond that bound.
+- **Exhaustive finite-state core checking (`CoreModelChecker`):** checks every reachable state and transition of a pure Arrow `Raise`/`Either` reducer over a declared finite domain, including rejected edges, emitted effects, and weak-fairness `leadsTo` liveness properties. Exceeding a state, transition, or time budget returns `Inconclusive`, never a pass.
+- **Experimental TLA+ track (`:formal-circuit-tla`):** runs pinned TLC (`v1.8.0`) on protocol specs and validates finite traces with explicit reachability witnesses.
 
-## Example
+## Quick example
 
 ```kotlin
-// From src/test/.../QuoteConfirmTest.kt
+// From src/test/kotlin/es/wiyarmir/circuit/QuoteConfirmTest.kt
 val checker = CircuitModelChecker.forPresenter(::Env) { env -> RacyPresenter(env) }
   .action("Price(100)") { env, _ -> env.prices.value = 100.0 }
   .action("Price(105)") { env, _ -> env.prices.value = 105.0 }
@@ -34,36 +31,26 @@ println(checker.check().failure)
 // @Test fun replay() = checker.replay("Price(100)", "Tap#1", "Price(105)", "OrderReturns")
 ```
 
-- `Env` is built fresh for every run, so put fake flows, pending calls (`CompletableDeferred`) and recorded
-  side effects (orders, navigation) there.
-- Invariants run on each state as it is emitted (with `Env` as it is at that moment) and again after every
-  action, so they can check side effects too.
-- `leaveScreen()` adds an action that disposes the presenter, like navigating away; later actions still run.
-- `eventually` runs once, after a full ordering, with the whole state history.
-- The search is breadth-first over prefixes, so the first failure has the fewest actions. It costs about
-  e·n! runs for n actions: 5 actions is 326 runs, about 0.2 s on a laptop.
+## Documentation
 
-See [`src/test`](src/test/kotlin/es/wiyarmir/circuit) for two samples: a quote-then-confirm screen with
-a price race, and a sign-out that races a callback SDK's refresh.
+- [10-Minute Getting Started Guide](docs/guide.md) — modeling inputs, reading counterexamples, Arrow `Raise` core checking, and limits.
+- [Architecture & Product Decisions](docs/decisions.md) — scope, honest-claims policy, toolchain, and why Optics/STM were skipped.
+- [Publishing](docs/publishing.md) — Sonatype Central snapshots and 1-click releases (`es.wiyarmir.circuit:formal-circuit`).
+- [Changelog](CHANGELOG.md)
 
 ## Limits
 
-- Actions are explored in every order but each runs once. Repeat an input by declaring it twice.
-- After each action the checker runs queued work until a round finds nothing to run, up to 100 rounds of at
-  most 10,000 tasks; a run still busy after that fails as `'settles' violated`. Several writes between two of
-  those rounds reach the presenter as one state, as they would within one frame.
-- The search keeps each breadth level in memory (n! prefixes at the last level), so keep n to about 7.
-- Only coroutines on the checker's dispatcher are controlled. Work on `Dispatchers.IO`, real threads or real time
-  escapes the checker. Time never advances on the checker's
-  dispatcher: `delay`, `withTimeout` and `debounce` inside the presenter never fire.
-- Presenter work only runs between actions. An action that waits on the presenter (awaits something only the
-  presenter completes) times out and fails as `action '…' completes without waiting on the presenter`.
-- No state deduplication yet: every ordering is re-run from scratch.
-- `rememberRetained`, `Navigator` and other Circuit runtime pieces need fakes in `Env`.
+- **Bounded checkers:** each declared action runs once per ordering (repeat an input by declaring it twice). Only coroutines on the checker's dispatcher are controlled (`Dispatchers.IO` and real threads escape it). Time never advances (`delay`, `withTimeout`, and `debounce` inside the presenter never fire). Keep `n <= 7` (`~e·n!` runs without fingerprinting).
+- **Finite-state core:** exhaustive only over the declared finite domain and effect model; the Compose shell and effect interpreter remain outside the reducer.
 
 ## Building
 
-JDK 21: `./gradlew check`. To try it from another build, `./gradlew publishToMavenLocal`.
+Requires JDK 21+ (CI builds on JDK 25; published bytecode targets JVM 21):
+
+```bash
+./gradlew check                 # tests, detekt, Kotlin ABI check, and :formal-circuit-tla TLC checks
+./gradlew publishToMavenLocal   # installs es.wiyarmir.circuit:formal-circuit to ~/.m2
+```
 
 ## License
 
