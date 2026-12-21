@@ -1,15 +1,17 @@
-# circuit-tla
+# formal-circuit
+
+[![CI](https://github.com/wiyarmir/formal-circuit/actions/workflows/ci.yml/badge.svg)](https://github.com/wiyarmir/formal-circuit/actions/workflows/ci.yml)
 
 > **Experimental.** API and behaviour will change. Not published to any repository.
 
-A small model checker for [Circuit](https://github.com/slackhq/circuit) presenters. It runs your real
-`Presenter` under [Molecule](https://github.com/cashapp/molecule) on a dispatcher it steps one task at a
-time, tries every ordering of the actions you declare, and checks your properties on every state. When
-one breaks it prints the shortest ordering it found as a one-line replay test.
+Bounded model checking of real [Circuit](https://github.com/slackhq/circuit) presenters, plus an experimental
+TLA+ track (in progress). It runs your real `Presenter` under [Molecule](https://github.com/cashapp/molecule)
+on a dispatcher it steps one task at a time, tries every ordering of the actions you declare, and checks your
+properties on every state. When one breaks it prints the shortest ordering it found as a one-line replay
+test. A pass means no ordering of the declared actions broke a property; it proves nothing beyond that bound.
 
 The idea comes from [react-tla](https://github.com/kitten/react-tla), which checks React code against a TLA+
-model of React. This library has no TLA+ in it: it explores orderings of real Kotlin code, the way TLC
-explores the states of a spec.
+model of React.
 
 ## Example
 
@@ -41,7 +43,7 @@ println(checker.check().failure)
 - The search is breadth-first over prefixes, so the first failure has the fewest actions. It costs about
   e·n! runs for n actions: 5 actions is 326 runs, about 0.2 s on a laptop.
 
-See [`src/test`](src/test/kotlin/com/wiyarmir/circuit/tla) for two samples: a quote-then-confirm screen with
+See [`src/test`](src/test/kotlin/com/wiyarmir/formalcircuit) for two samples: a quote-then-confirm screen with
 a price race, and a sign-out that races a callback SDK's refresh.
 
 ## Limits

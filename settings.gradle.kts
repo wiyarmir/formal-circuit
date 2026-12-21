@@ -1,1 +1,1 @@
-rootProject.name = "circuit-tla"
+rootProject.name = "formal-circuit"

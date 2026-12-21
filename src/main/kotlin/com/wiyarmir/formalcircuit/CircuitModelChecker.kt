@@ -1,4 +1,4 @@
-package com.wiyarmir.circuit.tla
+package com.wiyarmir.formalcircuit
 
 import androidx.compose.runtime.snapshots.Snapshot
 import app.cash.molecule.RecompositionMode
