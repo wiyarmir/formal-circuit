@@ -1,4 +1,4 @@
-package com.wiyarmir.formalcircuit
+package es.wiyarmir.circuit
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -118,5 +118,56 @@ class QuoteConfirmTest {
     assertEquals("order at a price the user saw when tapping", failure.property)
     assertEquals(listOf("Price(100)", "Tap#1", "Price(105)", "OrderReturns"), failure.trace)
     assertThrows<PropertyViolation> { c.replay(*failure.trace.toTypedArray()) }
+  }
+
+  @Test
+  fun `state fingerprinting prunes duplicate branches while still catching the race`() {
+    val safePruned = CircuitModelChecker.forPresenter(::Env, ::SafePresenter)
+      .action("Price(100)") { env, _ -> env.prices.value = 100.0 }
+      .action("Price(105)") { env, _ -> env.prices.value = 105.0 }
+      .action("Tap#1") { env, s -> tap(env, s) }
+      .action("Tap#2") { env, s -> tap(env, s) }
+      .action("OrderReturns") { env, _ -> env.orderCall.complete(Unit) }
+      .fingerprint { env, s ->
+        listOf(s?.price, s?.submitting, s?.done, env.orders.toList(), env.pricesShownAtTap.toList())
+      }
+      .invariant("at most one order") { env, _ -> assertTrue(env.orders.size <= 1) }
+      .invariant("order at a price the user saw when tapping") { env, _ ->
+        env.orders.forEach { assertTrue(it in env.pricesShownAtTap) }
+      }
+      .build()
+      .check()
+    assertNull(safePruned.failure, safePruned.failure?.toString())
+    assertTrue(safePruned.prunedBranches > 0, "expected pruning")
+    assertTrue(safePruned.runs < 326, "expected fewer than 326 runs, got ${safePruned.runs}")
+
+    val racyPruned = CircuitModelChecker.forPresenter(::Env, ::RacyPresenter)
+      .action("Price(100)") { env, _ -> env.prices.value = 100.0 }
+      .action("Price(105)") { env, _ -> env.prices.value = 105.0 }
+      .action("Tap#1") { env, s -> tap(env, s) }
+      .action("Tap#2") { env, s -> tap(env, s) }
+      .action("OrderReturns") { env, _ -> env.orderCall.complete(Unit) }
+      .fingerprint { env, s ->
+        listOf(s?.price, s?.submitting, s?.done, env.orders.toList(), env.pricesShownAtTap.toList())
+      }
+      .invariant("order at a price the user saw when tapping") { env, _ ->
+        env.orders.forEach { assertTrue(it in env.pricesShownAtTap) }
+      }
+      .build()
+      .check()
+    val failure = assertNotNull(racyPruned.failure)
+    assertEquals("order at a price the user saw when tapping", failure.property)
+    assertEquals(4, failure.trace.size)
+  }
+
+  @Test
+  fun `combining fingerprint pruning with history-based eventually is rejected`() {
+    assertThrows<IllegalArgumentException> {
+      CircuitModelChecker.forPresenter(::Env, ::SafePresenter)
+        .action("Price(100)") { env, _ -> env.prices.value = 100.0 }
+        .fingerprint { _, s -> s?.price }
+        .eventually("saw price") { _, history -> assertTrue(history.any { it.price != null }) }
+        .build()
+    }
   }
 }

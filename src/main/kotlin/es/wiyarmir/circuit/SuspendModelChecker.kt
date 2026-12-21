@@ -1,4 +1,4 @@
-package com.wiyarmir.formalcircuit
+package es.wiyarmir.circuit
 
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -21,12 +21,14 @@ public class SuspendModelChecker<Env> private constructor(
   private val actions: List<Pair<String, suspend (Env) -> Unit>>,
   private val invariants: List<Pair<String, (Env) -> Unit>>,
   private val eventually: List<Pair<String, (Env) -> Unit>>,
+  private val fingerprint: ((Env) -> Any?)?,
 ) {
   /** Builder for [SuspendModelChecker]. */
   public class Builder<Env>(private val env: (CoroutineScope) -> Env) {
     private val actions = mutableListOf<Pair<String, suspend (Env) -> Unit>>()
     private val invariants = mutableListOf<Pair<String, (Env) -> Unit>>()
     private val eventually = mutableListOf<Pair<String, (Env) -> Unit>>()
+    private var fingerprint: ((Env) -> Any?)? = null
 
     /** Registers a step to launch in every explored ordering. Labels must be unique. */
     public fun action(label: String, run: suspend (env: Env) -> Unit): Builder<Env> = apply {
@@ -44,27 +46,42 @@ public class SuspendModelChecker<Env> private constructor(
       eventually += name to check
     }
 
+    /**
+     * Supplies a structural state fingerprint used to prune prefix branches that executed the same action
+     * set and reached an equivalent [Env].
+     */
+    public fun fingerprint(compute: (env: Env) -> Any?): Builder<Env> = apply {
+      fingerprint = compute
+    }
+
     /** Builds an immutable [SuspendModelChecker]. */
     public fun build(): SuspendModelChecker<Env> =
-      SuspendModelChecker(env, actions.toList(), invariants.toList(), eventually.toList())
+      SuspendModelChecker(env, actions.toList(), invariants.toList(), eventually.toList(), fingerprint)
   }
 
   /**
    * Explores action prefixes breadth-first: every k-length ordering runs before any (k+1)-length one, so
    * the first failure has the fewest actions.
    */
-  public fun check(): ExplorationResult<Env> = exploreBreadthFirst(actions.size) { prefix, full ->
-    0 to run(prefix.map { actions[it] }, full)
+  public fun check(): ExplorationResult<Env> = exploreBreadthFirst(
+    n = actions.size,
+    deduplicate = fingerprint != null,
+  ) { prefix, full ->
+    val (failure, fp) = run(prefix.map { actions[it] }, full)
+    PrefixOutcome(0, failure, fp)
   }
 
   /** Runs exactly [labels] in order and throws the first violation. */
   public fun replay(vararg labels: String) {
     require(labels.toSet().size == labels.size) { "duplicate action label in replay" }
     val steps = labels.map { l -> actions.single { it.first == l } }
-    run(steps, checkEventually = steps.size == actions.size)?.let { throw it.cause }
+    run(steps, checkEventually = steps.size == actions.size).first?.let { throw it.cause }
   }
 
-  private fun run(steps: List<Pair<String, suspend (Env) -> Unit>>, checkEventually: Boolean): Failure<Env>? {
+  private fun run(
+    steps: List<Pair<String, suspend (Env) -> Unit>>,
+    checkEventually: Boolean,
+  ): Pair<Failure<Env>?, Any?> {
     val trace = mutableListOf<String>()
     val dispatcher = StepDispatcher()
     var violation: Throwable? = null
@@ -74,6 +91,7 @@ public class SuspendModelChecker<Env> private constructor(
     val envScope = CoroutineScope(dispatcher + Job() + handler)
     var e: Env? = null
     var failure: Failure<Env>? = null
+    var fp: Any? = null
     fun recordFailure(t: Throwable) {
       val property = (t as? PropertyViolation)?.property ?: "code runs without error"
       failure = Failure(trace.toList(), property, e, t)
@@ -92,6 +110,7 @@ public class SuspendModelChecker<Env> private constructor(
         settleAndCheck()
       }
       if (checkEventually) eventually.forEach { (name, c) -> guard(name) { c(created) } }
+      fp = fingerprint?.invoke(created)
     } catch (t: Throwable) {
       recordFailure(t)
     } finally {
@@ -100,7 +119,7 @@ public class SuspendModelChecker<Env> private constructor(
       dispatcher.drain()
       if (failure == null) violation?.let(::recordFailure)
     }
-    return failure
+    return failure to fp
   }
 
   public companion object {

@@ -4,7 +4,7 @@ These decisions govern `wiyarmir/formal-circuit` through 1.0.
 
 ## 1. Scope of 1.0
 
-- **In scope (`com.wiyarmir:formal-circuit`):**
+- **In scope (`es.wiyarmir.circuit:formal-circuit`):**
   - Bounded ordering exploration of real Slack Circuit presenters (`CircuitModelChecker`) and plain suspend code (`SuspendModelChecker`) on a stepped single-thread dispatcher.
   - Finite-state explicit-state model checking of pure Arrow `Raise`/`Either` transition cores (exhaustive over the declared finite model), with per-state and per-edge checks (including rejections and emitted effects).
   - State fingerprinting (exact structural keys in the pure core; optional caller-supplied fingerprint in bounded exploration to prune duplicate states).
@@ -53,12 +53,12 @@ JVM/Android only for 1.0 (no multiplatform). Primary target matches the consumin
 
 ## 5. Module layout & public API outline
 
-- Root module (`com.wiyarmir:formal-circuit`):
+- Root module (`es.wiyarmir.circuit:formal-circuit`):
   - `CircuitModelChecker` / `Action` — bounded exploration of real `Presenter<S>` under Molecule.
   - `SuspendModelChecker` — bounded exploration of plain `suspend` code.
-  - `CoreModelChecker` (M2) — exhaustive finite-state BFS over pure `context(_: Raise<R>) (State, Input) -> Pair<State, List<Effect>>` reducers.
+  - `CoreModelChecker` (M2) — exhaustive finite-state BFS over pure `Raise<Rejection>.(State, Input) -> Transition<State, Effect>` reducers.
   - Shared result types: `ExplorationResult`, `Failure`, `PropertyViolation`.
-- Experimental submodule (`com.wiyarmir:formal-circuit-tla`, M3):
+- Experimental submodule (`es.wiyarmir.circuit:formal-circuit-tla`, M3):
   - TLC runner and trace-conformance harness.
 
 ## 6. Performance budgets
@@ -71,5 +71,5 @@ JVM/Android only for 1.0 (no multiplatform). Primary target matches the consumin
 
 - Semantic versioning: `0.x` until validated against three real presenters and the real logout flow.
 - `CHANGELOG.md` maintained from `0.1.0`.
-- Release workflow (Maven Central signing, `com.wiyarmir:formal-circuit`) is prepared and dry-run tested only; no public publish, GitHub release, or visibility change happens without explicit owner approval.
+- Release workflow (Maven Central signing, `es.wiyarmir.circuit:formal-circuit`) is prepared and dry-run tested only; no public publish, GitHub release, or visibility change happens without explicit owner approval.
 - Zero proprietary code or identifiers in this repository; all samples are invented.

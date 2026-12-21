@@ -1,4 +1,4 @@
-package com.wiyarmir.formalcircuit
+package es.wiyarmir.circuit
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect

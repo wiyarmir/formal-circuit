@@ -1,4 +1,4 @@
-package com.wiyarmir.formalcircuit
+package es.wiyarmir.circuit
 
 import app.cash.molecule.RecompositionMode
 import app.cash.molecule.launchMolecule
@@ -73,6 +73,8 @@ public class Failure<S>(
  * @property statesSeen Total states emitted across all runs.
  * @property durationMs Wall-clock time spent in milliseconds.
  * @property failure The shortest failing trace found, or `null` if all explored runs passed.
+ * @property prunedBranches Number of prefix branches pruned because an earlier prefix with the same
+ *   executed action set reached an equal state fingerprint.
  */
 public class ExplorationResult<S>(
   public val runs: Int,
@@ -80,6 +82,7 @@ public class ExplorationResult<S>(
   public val statesSeen: Int,
   public val durationMs: Long,
   public val failure: Failure<S>?,
+  public val prunedBranches: Int = 0,
 )
 
 /**
@@ -106,6 +109,7 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
   private val invariants: List<Pair<String, (Env, S) -> Unit>>,
   private val eventually: List<Pair<String, (Env, List<S>) -> Unit>>,
   private val timeout: Duration,
+  private val fingerprint: ((Env, S?) -> Any?)?,
 ) {
   /** Builder for [CircuitModelChecker]. */
   public class Builder<Env, S : CircuitUiState>(
@@ -116,6 +120,7 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
     private val invariants = mutableListOf<Pair<String, (Env, S) -> Unit>>()
     private val eventually = mutableListOf<Pair<String, (Env, List<S>) -> Unit>>()
     private var timeout = 10.seconds
+    private var fingerprint: ((Env, S?) -> Any?)? = null
 
     /** Registers a step to include in every explored ordering. Labels must be unique. */
     public fun action(label: String, run: suspend (env: Env, state: S) -> Unit): Builder<Env, S> = apply {
@@ -139,21 +144,47 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
       actions += Action(label, { _, _ -> }, leavesScreen = true)
     }
 
+    /**
+     * Supplies a structural state fingerprint (immutable value without lambdas) used to prune prefix
+     * branches that executed the same action set and reached an equivalent `(Env, State)`.
+     *
+     * Must capture all observable state relevant to future actions and invariants. Cannot be combined
+     * with history-based [eventually] checks.
+     */
+    public fun fingerprint(compute: (env: Env, state: S?) -> Any?): Builder<Env, S> = apply {
+      fingerprint = compute
+    }
+
     /** Sets the per-action timeout. Defaults to 10 seconds. */
     public fun timeout(duration: Duration): Builder<Env, S> = apply { timeout = duration }
 
     /** Builds an immutable [CircuitModelChecker]. */
-    public fun build(): CircuitModelChecker<Env, S> =
-      CircuitModelChecker(env, presenter, actions.toList(), invariants.toList(), eventually.toList(), timeout)
+    public fun build(): CircuitModelChecker<Env, S> {
+      require(fingerprint == null || eventually.isEmpty()) {
+        "fingerprint pruning cannot be combined with history-based eventually checks"
+      }
+      return CircuitModelChecker(
+        env = env,
+        presenter = presenter,
+        actions = actions.toList(),
+        invariants = invariants.toList(),
+        eventually = eventually.toList(),
+        timeout = timeout,
+        fingerprint = fingerprint,
+      )
+    }
   }
 
   /**
    * Explores action prefixes breadth-first: every k-length ordering runs before any (k+1)-length one, so
-   * the first failure has the fewest actions. Total runs are the sum of n!/(n-k)!, about e·n!.
+   * the first failure has the fewest actions. Total runs are at most the sum of n!/(n-k)!, about e·n!.
    */
-  public fun check(): ExplorationResult<S> = exploreBreadthFirst(actions.size) { prefix, full ->
+  public fun check(): ExplorationResult<S> = exploreBreadthFirst(
+    n = actions.size,
+    deduplicate = fingerprint != null,
+  ) { prefix, full ->
     val outcome = run(prefix.map { actions[it] }, checkEventually = full)
-    outcome.history.size to outcome.failure
+    PrefixOutcome(outcome.history.size, outcome.failure, outcome.fingerprint)
   }
 
   /** Runs exactly [labels] in order and throws the first violation. */
@@ -163,13 +194,18 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
     run(steps, checkEventually = steps.size == actions.size).failure?.let { throw it.cause }
   }
 
-  private class Outcome<S : CircuitUiState>(val history: List<S>, val failure: Failure<S>?)
+  private class Outcome<S : CircuitUiState>(
+    val history: List<S>,
+    val failure: Failure<S>?,
+    val fingerprint: Any?,
+  )
 
   private fun run(steps: List<Action<Env, S>>, checkEventually: Boolean): Outcome<S> {
     val history = mutableListOf<S>()
     val trace = mutableListOf<String>()
     var failure: Failure<S>? = null
     var failedState: S? = null // the state an emission-time invariant rejected
+    var fp: Any? = null
     fun fail(t: Throwable) {
       val property = (t as? PropertyViolation)?.property ?: "presenter runs without error"
       failure = Failure(trace.toList(), property, failedState ?: history.lastOrNull(), t)
@@ -207,6 +243,7 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
         settleAndCheck()
       }
       if (checkEventually) eventually.forEach { (name, c) -> guard(name) { c(e, history) } }
+      fp = fingerprint?.invoke(e, history.lastOrNull())
     } catch (t: Throwable) {
       fail(t)
     } finally {
@@ -214,7 +251,7 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
       dispatcher.drain()
       if (failure == null) violation?.let(::fail)
     }
-    return Outcome(history, failure)
+    return Outcome(history, failure, fp)
   }
 
   /** Presenter work only runs between actions, so an action that waits on the presenter can only time out. */
