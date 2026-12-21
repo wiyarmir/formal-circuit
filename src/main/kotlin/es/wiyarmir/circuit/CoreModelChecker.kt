@@ -102,6 +102,35 @@ public sealed interface CoreCheckResult<State, Input, Effect, Rejection> {
   }
 
   /**
+   * A liveness (`leadsTo`) property was violated under the declared weak-fairness assumptions.
+   *
+   * An empty [cycle] means the system deadlocked at [cycleStartState] (no outgoing transitions).
+   * A non-empty [cycle] is a repeating loop starting and ending at [cycleStartState] that satisfies
+   * every declared weak-fairness constraint while avoiding the goal. Non-terminal states are assumed
+   * to keep taking transitions (no arbitrary stuttering at states with outgoing edges).
+   */
+  public class LivenessViolated<State, Input, Effect, Rejection>(
+    public val property: String,
+    public val prefix: List<Input>,
+    public val cycle: List<Input>,
+    public val cycleStartState: State,
+    override val statesExplored: Int,
+    override val transitionsExplored: Int,
+    override val durationMs: Long,
+  ) : CoreCheckResult<State, Input, Effect, Rejection> {
+    override fun toString(): String = buildString {
+      appendLine("'$property' liveness violated:")
+      appendLine("prefix: ${prefix.ifEmpty { listOf("<start>") }.joinToString(" → ")}")
+      if (cycle.isEmpty()) {
+        appendLine("cycle: <deadlock / terminal stutter>")
+      } else {
+        appendLine("cycle: ${cycle.joinToString(" → ")} (repeats)")
+      }
+      append("cycle start state: $cycleStartState")
+    }
+  }
+
+  /**
    * Exploration stopped because a configured state, transition, or time budget was exceeded.
    *
    * An inconclusive result is never a pass.
@@ -130,6 +159,8 @@ public class CoreModelChecker<State, Input, Effect, Rejection> private construct
   private val reduce: Raise<Rejection>.(State, Input) -> Transition<State, Effect>,
   private val stateInvariants: List<Pair<String, (State) -> Unit>>,
   private val edgeInvariants: List<Pair<String, (StepOutcome<State, Input, Effect, Rejection>) -> Unit>>,
+  private val livenessSpecs: List<LeadsToSpec<State>>,
+  private val fairness: List<WeakFairness<State, Input>>,
   private val maxStates: Int,
   private val maxTransitions: Int,
   private val timeout: Duration,
@@ -142,6 +173,8 @@ public class CoreModelChecker<State, Input, Effect, Rejection> private construct
   ) {
     private val stateInvariants = mutableListOf<Pair<String, (State) -> Unit>>()
     private val edgeInvariants = mutableListOf<Pair<String, (StepOutcome<State, Input, Effect, Rejection>) -> Unit>>()
+    private val livenessSpecs = mutableListOf<LeadsToSpec<State>>()
+    private val fairness = mutableListOf<WeakFairness<State, Input>>()
     private var maxStates: Int = DEFAULT_MAX_STATES
     private var maxTransitions: Int = DEFAULT_MAX_TRANSITIONS
     private var timeout: Duration = DEFAULT_TIMEOUT
@@ -163,6 +196,34 @@ public class CoreModelChecker<State, Input, Effect, Rejection> private construct
       check: (StepOutcome<State, Input, Effect, Rejection>) -> Unit,
     ): Builder<State, Input, Effect, Rejection> = apply {
       edgeInvariants += name to check
+    }
+
+    /**
+     * Registers a weak-fairness assumption: whenever [enabled] stays true continuously on a cycle,
+     * some edge on that cycle must satisfy [taken]. Define one constraint per outstanding request
+     * when checking concurrent progress.
+     */
+    public fun fair(
+      name: String,
+      enabled: (State) -> Boolean,
+      taken: (from: State, input: Input, to: State) -> Boolean,
+    ): Builder<State, Input, Effect, Rejection> = apply {
+      fairness += WeakFairness(name, enabled, taken)
+    }
+
+    /**
+     * Registers a temporal liveness property (`trigger ~> goal`): from every reachable state where
+     * [trigger] holds, every weakly-fair execution must eventually reach a state where [goal] holds.
+     *
+     * Assumes progress at non-terminal states (states with outgoing edges do not stutter forever;
+     * only terminal states with no outgoing edges are treated as deadlocks).
+     */
+    public fun leadsTo(
+      name: String,
+      trigger: (State) -> Boolean,
+      goal: (State) -> Boolean,
+    ): Builder<State, Input, Effect, Rejection> = apply {
+      livenessSpecs += LeadsToSpec(name, trigger, goal)
     }
 
     /** Sets the maximum number of distinct states before returning [CoreCheckResult.Inconclusive]. */
@@ -190,6 +251,8 @@ public class CoreModelChecker<State, Input, Effect, Rejection> private construct
       reduce = reduce,
       stateInvariants = stateInvariants.toList(),
       edgeInvariants = edgeInvariants.toList(),
+      livenessSpecs = livenessSpecs.toList(),
+      fairness = fairness.toList(),
       maxStates = maxStates,
       maxTransitions = maxTransitions,
       timeout = timeout,
@@ -204,6 +267,7 @@ public class CoreModelChecker<State, Input, Effect, Rejection> private construct
     val startNs = System.nanoTime()
     val timeoutNs = if (timeout.isInfinite()) Long.MAX_VALUE else timeout.inWholeNanoseconds
     val visited = HashMap<State, Pair<State, Input>?>()
+    val edges = if (livenessSpecs.isNotEmpty()) HashMap<State, MutableList<Pair<Input, State>>>() else null
     val queue = ArrayDeque<State>()
     var transitions = 0
 
@@ -304,6 +368,7 @@ public class CoreModelChecker<State, Input, Effect, Rejection> private construct
         }
 
         val next = step.nextState
+        edges?.getOrPut(current) { mutableListOf() }?.add(input to next)
         if (next !in visited) {
           if (visited.size >= maxStates) {
             return CoreCheckResult.Inconclusive("maxStates ($maxStates) exceeded", visited.size, transitions, elapsedMs())
@@ -311,6 +376,28 @@ public class CoreModelChecker<State, Input, Effect, Rejection> private construct
           visited[next] = current to input
           checkState(next, step)?.let { return it }
           queue.addLast(next)
+        }
+      }
+    }
+
+    if (edges != null) {
+      val isTimedOut = { !timeout.isInfinite() && System.nanoTime() - startNs >= timeoutNs }
+      for (spec in livenessSpecs) {
+        when (val outcome = checkLeadsTo(spec, visited.keys, edges, fairness, isTimedOut, ::reconstructTrace)) {
+          LivenessOutcome.Holds -> Unit
+
+          LivenessOutcome.TimedOut ->
+            return CoreCheckResult.Inconclusive("timeout ($timeout) exceeded during liveness check", visited.size, transitions, elapsedMs())
+
+          is LivenessOutcome.Violated -> return CoreCheckResult.LivenessViolated(
+            property = outcome.property,
+            prefix = outcome.prefix,
+            cycle = outcome.cycle,
+            cycleStartState = outcome.cycleStartState,
+            statesExplored = visited.size,
+            transitionsExplored = transitions,
+            durationMs = elapsedMs(),
+          )
         }
       }
     }
