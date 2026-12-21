@@ -76,7 +76,8 @@ val result = checker.check().assertPassed()
 - **Repeated inputs:** each declared action runs once per ordering. To test a double-tap, use `.action("Tap", repeat = 2) { ... }` (registers `"Tap#1"` and `"Tap#2"`).
 - **Witness coverage:** call `.cover("reached confirmation") { env, state -> ... }` so `check()` returns `ExplorationResult.Uncovered` (failing `assertPassed()`) if the scenario is never reached.
 - **Run budget:** call `.maxRuns(limit)` to cap exploration; if hit, `check()` returns `ExplorationResult.Truncated` and `assertPassed()` throws rather than silently passing.
-- **Navigation away:** call `.leaveScreen()` (or `.leaveScreen { env -> env.leftScreen = true }`) to dispose the presenter composition mid-run while later actions still fire.
+- **Navigation away & config changes:** call `.leaveScreen()` (or `.leaveScreen { env -> env.leftScreen = true }`) to test permanent disposal, and `.recreateScreen()` to simulate configuration changes (`rememberRetained` survives while plain `remember` resets and `LaunchedEffect` restarts).
+- **Custom `CompositionLocal`s & injected IO dispatchers:** call `.provideLocals { env -> listOf(LocalLifecycleOwner provides env.owner) }` to supply locals like `LocalLifecycleOwner` (for `LifecycleStartEffect`), and use `CircuitModelChecker.forPresenterWithDispatcher(::Env, ::presenter)` to pass the checker's virtual-clock `CoroutineDispatcher` into presenters that inject an IO dispatcher.
 - **Plain `suspend` code (use cases, repositories, SDK wrappers):** use `SuspendModelChecker.forCode { scope -> Env(scope) }` and pass `scope` as your IO scope/dispatcher.
 
 ### How to read and replay a counterexample
