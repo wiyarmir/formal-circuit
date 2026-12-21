@@ -6,21 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-21
+
 ### Added
 - `action(label, repeat, run)` overload on `CircuitModelChecker.Builder` and `SuspendModelChecker.Builder` for declaring repeated steps (e.g. double-taps, retries) without duplicating action blocks.
-- `maxRuns(limit)` budget on `CircuitModelChecker.Builder` and `SuspendModelChecker.Builder`, setting `ExplorationResult.truncated = true` if hit before all orderings finish.
-- `ExplorationResult.assertPassed()` (fails on violation or truncation) and `CoreCheckResult.assertExhausted()` (fails on safety violation, liveness violation, or inconclusive budget hit).
+- `maxRuns(limit)` budget on `CircuitModelChecker.Builder` and `SuspendModelChecker.Builder`, returning `ExplorationResult.Truncated` if hit before all orderings finish.
+- `ExplorationResult.assertPassed()` (fails on violation, truncation, or uncovered witness) and `CoreCheckResult.assertExhausted()` (fails on safety violation, liveness violation, or inconclusive budget hit).
 - `DeferredCall<E, A>` (Arrow `Either`-typed suspend call gate with invocation counter), `RecordingNavigator` (non-suspending Circuit `Navigator` recording `goTos`, `pops`, `resetRoots`, and back stack), and `CoreCheckResult.toEither()` (`Either<CoreCheckResult.Incomplete, CoreCheckResult.Exhausted>`).
 - Expanded `:formal-circuit-tla`: typed `TlaValue` ADT (`Str`, `Bool`, `Num`, `Seq`, `Set`, `Record`) + `tlaRecord`, `TlcResult.toEither()` / `assertPassed()`, `TraceConformanceResult.toEither()` / `assertAccepted()`, `TlcRunner.validateRecords`, and `recordCoreTrace` bridging Arrow `Raise` reducers directly to TLC trace conformance.
-- `CircuitModelChecker.Builder.leaveScreen(label, onLeave)` overload so tests can mark disposal in `Env` without wrapping presenters in `DisposableEffect`.
-- Bundled public TLA+ contracts (`CircuitPresenterContract`, `SingleFlightContract`) staged automatically onto TLC's `-DTLA-Library` path, plus 3-part Arrow `Either` contract verdicts (`verifyContract` / `evaluateContractVerdict` checking `pristine`, `fault`, and reachability `witness`, inspired by `@0no-co/react-tla`).
+- Bundled public TLA+ contracts (`CircuitPresenterContract`, `SingleFlightContract`, `StaleQuoteContract`, `SessionLogoutContract`) staged automatically onto TLC's `-DTLA-Library` path, 3-part Arrow `Either` contract verdicts (`verifyContract` / `evaluateContractVerdict` checking `pristine`, `fault`, and reachability `witness`, inspired by `@0no-co/react-tla`), and typed TLC counterexample parsing (`TlcTraceState` on `TlcResult.SafetyViolated` and `LivenessViolated`).
 - Bounded rewrite equivalence checker (`checkEquivalence` + `EquivalenceResult` with `toEither()` / `assertEquivalent()`) comparing two Arrow `Raise` reducers across all reachable `(RefState, CandState)` pairs.
 - Bundled agent skill at `skills/formal-circuit/SKILL.md`.
 - Guarded actions (`enabledWhen`) and witness coverage goals (`.cover(...)`, returning `ExplorationResult.Uncovered` if never reached) on `CircuitModelChecker` and `SuspendModelChecker`.
 - `CoreModelChecker.forEither(...)` and `.onRejected(...)` for direct Arrow `Either` reducer checking.
 - Deterministic virtual time (`.advanceTime(label, duration)` on `CircuitModelChecker` and `SuspendModelChecker`), firing `delay` and `withTimeout` timers in chronological order while cancelling timers on scope/screen cancellation.
-- Level A→B stuttering refinement checking (`.refines(coreSpec) { ... }` on `CircuitModelChecker` and `SuspendModelChecker`), verifying initial abstract state and every settled step against a pure `CoreModelChecker` spec.
-- Expanded `:formal-circuit-tla` bundled contract catalogue (`StaleQuoteContract.tla`, `SessionLogoutContract.tla`) and structured counterexample trace parsing (`TlcTraceState` on `TlcResult.SafetyViolated` and `TlcResult.LivenessViolated`).
+- Level A→B stuttering refinement checking (`.refines(coreSpec) { ... }` on `CircuitModelChecker` and `SuspendModelChecker`), verifying initial abstract state and every emitted/settled step against a pure `CoreModelChecker` spec.
 
 ### Changed
 - **Breaking (0.x):** `ExplorationResult<S>` is now a sealed interface (`Passed` | `Violated` | `Truncated` | `Uncovered`) with Arrow `toEither()` and `assertPassed()`; collapsed `leaveScreen` to a single default-parameter signature (`leaveScreen(label = "LeaveScreen", onLeave = {})`).
@@ -34,5 +34,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Experimental submodule `:formal-circuit-tla`: pinned TLC (`tla2tools.jar` `v1.8.0`, SHA-256 verified) runner and finite-prefix trace conformance with explicit reachability witnesses (`TraceNotComplete`).
 - Quality & release infrastructure: multi-module Gradle layout (`:formal-circuit`, `:formal-circuit-tla`) with `gradle/libs.versions.toml`, Kotlin explicit API mode, Kotlin ABI validation (`formal-circuit/api/formal-circuit.api`), detekt + ktlint, Sonatype Central snapshot and 1-click release workflows, Renovate JDK tracking (`.github/.java-version`), `CONTRIBUTING.md`, `SECURITY.md`, and `docs/{guide,decisions,publishing}.md`.
 
-[Unreleased]: https://github.com/wiyarmir/formal-circuit/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/wiyarmir/formal-circuit/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/wiyarmir/formal-circuit/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/wiyarmir/formal-circuit/releases/tag/v0.1.0
