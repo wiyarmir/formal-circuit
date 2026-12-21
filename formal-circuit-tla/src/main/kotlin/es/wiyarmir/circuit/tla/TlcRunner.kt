@@ -1,5 +1,6 @@
 package es.wiyarmir.circuit.tla
 
+import arrow.core.Either
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.exists
@@ -13,6 +14,23 @@ public sealed interface TlcResult {
   /** Exit code returned by the TLC JVM process. */
   public val exitCode: Int
 
+  /** Non-passing TLC result ([SafetyViolated], [LivenessViolated], or [Error]). */
+  public sealed interface Failed : TlcResult
+
+  /** Converts this result into an Arrow [Either]: [Either.Right] on [Passed], [Either.Left] otherwise. */
+  public fun toEither(): Either<Failed, Passed> = when (this) {
+    is Passed -> Either.Right(this)
+    is Failed -> Either.Left(this)
+  }
+
+  /** Returns this result as [Passed], or throws an [AssertionError] with TLC's diagnostic output. */
+  public fun assertPassed(): Passed = when (this) {
+    is Passed -> this
+    is SafetyViolated -> throw AssertionError("TLC safety violation ($violatedProperty):\n$output")
+    is LivenessViolated -> throw AssertionError("TLC liveness violation:\n$output")
+    is Error -> throw AssertionError("TLC error ($reason):\n$output")
+  }
+
   /** Model checking completed with zero invariant, deadlock, or temporal violations. */
   public class Passed(
     public val distinctStates: Long?,
@@ -25,26 +43,42 @@ public sealed interface TlcResult {
     public val violatedProperty: String?,
     override val output: String,
     override val exitCode: Int,
-  ) : TlcResult
+  ) : Failed
 
   /** TLC found a counterexample violating a temporal (liveness) property. */
   public class LivenessViolated(
     override val output: String,
     override val exitCode: Int,
-  ) : TlcResult
+  ) : Failed
 
   /** TLC failed to parse, configure, or evaluate the specification. */
   public class Error(
     public val reason: String,
     override val output: String,
     override val exitCode: Int,
-  ) : TlcResult
+  ) : Failed
 }
 
 /** Result of finite-prefix trace conformance checking against a TLA+ specification. */
 public sealed interface TraceConformanceResult {
   /** Full TLC output for diagnostics. */
   public val output: String
+
+  /** Non-accepted trace conformance result ([Rejected] or [Error]). */
+  public sealed interface Failed : TraceConformanceResult
+
+  /** Converts this result into an Arrow [Either]: [Either.Right] on [Accepted], [Either.Left] otherwise. */
+  public fun toEither(): Either<Failed, Accepted> = when (this) {
+    is Accepted -> Either.Right(this)
+    is Failed -> Either.Left(this)
+  }
+
+  /** Returns this result as [Accepted], or throws an [AssertionError] with TLC's diagnostic output. */
+  public fun assertAccepted(): Accepted = when (this) {
+    is Accepted -> this
+    is Rejected -> throw AssertionError("Trace rejected by TLA+ specification:\n$output")
+    is Error -> throw AssertionError("Trace conformance error ($reason):\n$output")
+  }
 
   /**
    * TLC found a concrete witness path in the specification matching every recorded observation from
@@ -61,13 +95,13 @@ public sealed interface TraceConformanceResult {
   /** TLC exhausted the constrained product without reaching the final trace index. */
   public class Rejected(
     override val output: String,
-  ) : TraceConformanceResult
+  ) : Failed
 
   /** TLC failed with a syntax or runtime error while checking the trace wrapper. */
   public class Error(
     public val reason: String,
     override val output: String,
-  ) : TraceConformanceResult
+  ) : Failed
 }
 
 /**
