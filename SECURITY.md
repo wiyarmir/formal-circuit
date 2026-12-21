@@ -17,4 +17,4 @@ Instead, report vulnerabilities privately via GitHub's [Private Vulnerability Re
 ## Security notes for users
 
 - `:formal-circuit` is a **test-only** library intended for `testImplementation`. Do not include it in production runtime classpaths.
-- `:formal-circuit-tla` downloads a pinned `tla2tools.jar` release verified against a hardcoded SHA-256 checksum and invokes `java` as a subprocess with user-supplied TLA+ spec directories. Only run it on trusted specifications.
+- `:formal-circuit-tla`'s Gradle build downloads a pinned `tla2tools.jar` release verified against a hardcoded SHA-256 checksum; direct `TlcRunner` callers that pass their own JAR path are responsible for verifying its integrity. `TlcRunner` invokes `java` as a subprocess with user-supplied TLA+ spec directories—only run it on trusted specifications.
