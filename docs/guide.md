@@ -75,7 +75,7 @@ assertNull(result.failure, result.failure?.toString())
 - **Suspend calls:** gate them with `CompletableDeferred<T>` in `Env`. One action starts the operation (e.g. tapping a button); another completes the deferred with success or failure.
 - **Repeated inputs:** each declared action runs once per ordering. To test a double-tap, use `.action("Tap", repeat = 2) { ... }` (registers `"Tap#1"` and `"Tap#2"`).
 - **Run budget:** call `.maxRuns(limit)` to cap exploration; if hit, `result.truncated` is `true` and `result.assertPassed()` throws rather than silently passing.
-- **Navigation away:** call `.leaveScreen()` to dispose the presenter composition mid-run while later actions still fire.
+- **Navigation away:** call `.leaveScreen()` (or `.leaveScreen { env -> env.leftScreen = true }`) to dispose the presenter composition mid-run while later actions still fire.
 - **Plain `suspend` code (use cases, repositories, SDK wrappers):** use `SuspendModelChecker.forCode { scope -> Env(scope) }` and pass `scope` as your IO scope/dispatcher.
 
 ### How to read and replay a counterexample

@@ -179,9 +179,17 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
     }
 
     /** Adds an action that disposes the presenter, as navigating away does. Later actions still run. */
-    public fun leaveScreen(label: String = "LeaveScreen"): Builder<Env, S> = apply {
+    public fun leaveScreen(label: String = "LeaveScreen"): Builder<Env, S> =
+      leaveScreen(label) { }
+
+    /**
+     * Adds an action that requests cancellation of the presenter (as navigating away does), then
+     * invokes [onLeave] on the per-run [Env] before settling. Later actions still run and can observe
+     * state set in [onLeave].
+     */
+    public fun leaveScreen(label: String = "LeaveScreen", onLeave: (env: Env) -> Unit): Builder<Env, S> = apply {
       require(actions.none { it.label == label }) { "duplicate action label $label" }
-      actions += Action(label, { _, _ -> }, leavesScreen = true)
+      actions += Action(label, { e, _ -> onLeave(e) }, leavesScreen = true)
     }
 
     /**
@@ -290,7 +298,8 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
       for (step in steps) {
         val state = history.lastOrNull() ?: error("presenter produced no state")
         trace += step.label
-        if (step.leavesScreen) screen.cancel() else runAction(step, e, state)
+        if (step.leavesScreen) screen.cancel()
+        runAction(step, e, state)
         settleAndCheck()
       }
       if (checkEventually) eventually.forEach { (name, c) -> guard(name) { c(e, history) } }

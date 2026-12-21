@@ -165,4 +165,41 @@ class CheckerBehaviourTest {
     assertTrue(circuitTruncated.truncated)
     assertFailsWith<AssertionError> { circuitTruncated.assertPassed() }
   }
+
+  @Test
+  fun `leaveScreen onLeave callback runs when leaving so later actions and eventually can observe it`() {
+    class LeaveEnv {
+      var left = false
+      var actionAfterLeave = false
+    }
+    var sawActionAfterLeave = false
+    val result = CircuitModelChecker.forPresenter(::LeaveEnv) {
+      object : Presenter<Count> {
+        @Composable
+        override fun present(): Count = Count(0)
+      }
+    }
+      .action("After") { env, _ -> if (env.left) env.actionAfterLeave = true }
+      .leaveScreen { it.left = true }
+      .eventually("tracks leave ordering") { env, _ ->
+        assertTrue(env.left)
+        if (env.actionAfterLeave) sawActionAfterLeave = true
+      }
+      .build()
+      .check()
+    result.assertPassed()
+    assertTrue(sawActionAfterLeave)
+
+    val failedLeave = CircuitModelChecker.forPresenter(::LeaveEnv) {
+      object : Presenter<Count> {
+        @Composable
+        override fun present(): Count = Count(0)
+      }
+    }
+      .leaveScreen("Leave") { error("onLeave boom") }
+      .build()
+      .check()
+    val failure = assertNotNull(failedLeave.failure)
+    assertEquals(listOf("Leave"), failure.trace)
+  }
 }
