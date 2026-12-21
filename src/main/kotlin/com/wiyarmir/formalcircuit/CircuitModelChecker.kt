@@ -32,7 +32,7 @@ class Action<Env, S : CircuitUiState>(
   internal val leavesScreen: Boolean = false,
 )
 
-class Failure<S : CircuitUiState>(
+class Failure<S>(
   /** Shortest action sequence found that breaks a property. */
   val trace: List<String>,
   val property: String,
@@ -47,7 +47,7 @@ class Failure<S : CircuitUiState>(
     "${((cause as? PropertyViolation)?.cause ?: cause).message}\nlast state: $lastState\n${replayTest()}"
 }
 
-class ExplorationResult<S : CircuitUiState>(
+class ExplorationResult<S>(
   val runs: Int,
   val completeOrderings: Int,
   val statesSeen: Int,
@@ -89,7 +89,7 @@ class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
     /** Checked on every emitted state and after every action (for side effects recorded in [Env]). */
     fun invariant(name: String, check: (env: Env, state: S) -> Unit) = apply { invariants += name to check }
 
-    /** Checked once all actions have run and the presenter has settled (see [settle]). */
+    /** Checked once all actions have run and the presenter has settled (see `settle`). */
     fun eventually(name: String, check: (env: Env, history: List<S>) -> Unit) = apply { eventually += name to check }
 
     /** Adds an action that disposes the presenter, as navigating away does. Later actions still run. */
@@ -107,25 +107,9 @@ class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
    * Breadth-first over action prefixes: every k-length ordering is run before any (k+1)-length one, so
    * the first failure is a shortest one. Total runs are the sum of n!/(n-k)!, about e·n!.
    */
-  fun check(): ExplorationResult<S> {
-    val start = System.nanoTime()
-    var runs = 0
-    var complete = 0
-    var states = 0
-    var frontier = listOf(emptyList<Int>())
-    for (k in 0..actions.size) {
-      val next = mutableListOf<List<Int>>()
-      for (prefix in frontier) {
-        val outcome = run(prefix.map { actions[it] }, checkEventually = k == actions.size)
-        runs++
-        states += outcome.history.size
-        outcome.failure?.let { return ExplorationResult(runs, complete, states, elapsed(start), it) }
-        if (k == actions.size) complete++
-        actions.indices.filterNot { it in prefix }.forEach { next += prefix + it }
-      }
-      frontier = next
-    }
-    return ExplorationResult(runs, complete, states, elapsed(start), null)
+  fun check(): ExplorationResult<S> = exploreBreadthFirst(actions.size) { prefix, full ->
+    val outcome = run(prefix.map { actions[it] }, checkEventually = full)
+    outcome.history.size to outcome.failure
   }
 
   /** Runs exactly [labels] in order and throws the first violation. */
@@ -184,25 +168,6 @@ class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
     return Outcome(history, failure)
   }
 
-  /**
-   * Runs queued work until a round finds nothing to run, or a violation is recorded. Writes made outside
-   * composition (event sinks, fakes) only reach the recomposer once applied, hence the loop. A presenter that
-   * never goes idle fails as 'settles' instead of hanging.
-   */
-  private fun settle(dispatcher: StepDispatcher, violated: () -> Boolean) {
-    repeat(MAX_SETTLE_ROUNDS) {
-      Snapshot.sendApplyNotifications()
-      var tasks = 0
-      while (!violated() && dispatcher.runOne()) {
-        if (++tasks == MAX_TASKS_PER_ROUND) {
-          throw PropertyViolation("settles", IllegalStateException("over $MAX_TASKS_PER_ROUND tasks in one round"))
-        }
-      }
-      if (tasks == 0 || violated()) return
-    }
-    throw PropertyViolation("settles", IllegalStateException("still busy after $MAX_SETTLE_ROUNDS rounds"))
-  }
-
   /** Presenter work only runs between actions, so an action that waits on the presenter can only time out. */
   private fun runAction(step: Action<Env, S>, env: Env, state: S) = try {
     runBlocking { withTimeout(timeout) { step.run(env, state) } }
@@ -210,20 +175,7 @@ class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
     throw PropertyViolation("action '${step.label}' completes without waiting on the presenter", t)
   }
 
-  private inline fun guard(name: String, block: () -> Unit) {
-    try {
-      block()
-    } catch (t: Throwable) {
-      throw PropertyViolation(name, t)
-    }
-  }
-
-  private fun elapsed(start: Long) = (System.nanoTime() - start) / 1_000_000
-
   companion object {
-    private const val MAX_SETTLE_ROUNDS = 100
-    private const val MAX_TASKS_PER_ROUND = 10_000
-
     fun <Env, S : CircuitUiState> forPresenter(env: () -> Env, presenter: (Env) -> Presenter<S>) =
       Builder(env, presenter)
   }
