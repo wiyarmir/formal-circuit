@@ -11,7 +11,13 @@ Neither level proves unrestricted correctness for all inputs. Each tells you exa
 
 ## 1. Add the dependency
 
-For snapshots from Sonatype Central:
+```kotlin
+dependencies {
+  testImplementation("es.wiyarmir.circuit:formal-circuit:0.1.0")
+}
+```
+
+For `main`-branch snapshots from Sonatype Central:
 
 ```kotlin
 repositories {
@@ -20,7 +26,7 @@ repositories {
 }
 
 dependencies {
-  testImplementation("es.wiyarmir.circuit:formal-circuit:0.1.0-SNAPSHOT")
+  testImplementation("es.wiyarmir.circuit:formal-circuit:0.2.0-SNAPSHOT")
 }
 
 // Optional while iterating on snapshots: bypass Gradle's 24h changing-module cache.
