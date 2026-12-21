@@ -24,9 +24,31 @@ public class SuspendModelChecker<Env> private constructor(
   private val invariants: List<Pair<String, (Env) -> Unit>>,
   private val eventually: List<Pair<String, (Env) -> Unit>>,
   private val coverageGoals: List<Pair<String, (Env) -> Boolean>>,
+  private val refinements: List<Refinement<Env, *>>,
   private val fingerprint: ((Env) -> Any?)?,
   private val maxRuns: Int?,
 ) {
+  private class Refinement<Env, Abs>(
+    val name: String,
+    val spec: CoreModelChecker<Abs, *, *, *>,
+    val project: (Env) -> Abs,
+  ) {
+    fun checkInitial(env: Env): Abs {
+      val abs = project(env)
+      if (abs != spec.initialState) {
+        throw AssertionError("initial abstract state $abs does not match spec initial ${spec.initialState}")
+      }
+      return abs
+    }
+
+    fun checkStep(prev: Abs, env: Env): Abs {
+      val next = project(env)
+      if (!spec.allowsStep(prev, next)) {
+        throw AssertionError("abstract transition $prev -> $next is not permitted by spec")
+      }
+      return next
+    }
+  }
   private class SuspendAction<Env>(
     val label: String,
     val enabledWhen: (Env) -> Boolean,
@@ -40,6 +62,7 @@ public class SuspendModelChecker<Env> private constructor(
     private val invariants = mutableListOf<Pair<String, (Env) -> Unit>>()
     private val eventually = mutableListOf<Pair<String, (Env) -> Unit>>()
     private val coverageGoals = mutableListOf<Pair<String, (Env) -> Boolean>>()
+    private val refinements = mutableListOf<Refinement<Env, *>>()
     private var fingerprint: ((Env) -> Any?)? = null
     private var maxRuns: Int? = null
 
@@ -113,6 +136,21 @@ public class SuspendModelChecker<Env> private constructor(
     }
 
     /**
+     * Checks TLA+-style stuttering refinement against a Level A [CoreModelChecker] specification:
+     * the initial settled [Env] must project to [spec]'s initial state, and every subsequent settled
+     * step (after each action or virtual-time deadline batch) must either stutter (`prev == next`)
+     * or match an accepted single-step transition of [spec]. Because [SuspendModelChecker] observes
+     * settled checkpoints only, each action should advance at most one abstract spec step.
+     */
+    public fun <Abs> refines(
+      spec: CoreModelChecker<Abs, *, *, *>,
+      name: String = "refines spec",
+      project: (env: Env) -> Abs,
+    ): Builder<Env> = apply {
+      refinements += Refinement(name, spec, project)
+    }
+
+    /**
      * Supplies a structural state fingerprint used to prune prefix branches that executed the same action
      * set and reached an equivalent [Env].
      */
@@ -140,6 +178,7 @@ public class SuspendModelChecker<Env> private constructor(
         invariants = invariants.toList(),
         eventually = eventually.toList(),
         coverageGoals = coverageGoals.toList(),
+        refinements = refinements.toList(),
         fingerprint = fingerprint,
         maxRuns = maxRuns,
       )
@@ -205,10 +244,30 @@ public class SuspendModelChecker<Env> private constructor(
     }
     try {
       val created = env(envScope).also { e = it }
+      val prevAbstract = arrayOfNulls<Any?>(refinements.size)
+      var refinementsInitialized = false
+
+      fun checkRefinements(envNow: Env) {
+        if (refinements.isEmpty()) return
+        if (!refinementsInitialized) {
+          refinements.forEachIndexed { idx, ref ->
+            guard(ref.name) { prevAbstract[idx] = ref.checkInitial(envNow) }
+          }
+          refinementsInitialized = true
+        } else {
+          refinements.forEachIndexed { idx, ref ->
+            @Suppress("UNCHECKED_CAST")
+            val typed = ref as Refinement<Env, Any?>
+            guard(ref.name) { prevAbstract[idx] = typed.checkStep(prevAbstract[idx], envNow) }
+          }
+        }
+      }
+
       fun settleAndCheck() {
         settle(dispatcher) { violation != null }
         violation?.let { throw it }
         invariants.forEach { (name, c) -> guard(name) { c(created) } }
+        checkRefinements(created)
         if (covered != null) {
           for ((name, pred) in coverageGoals) {
             if (name !in covered && pred(created)) covered += name
