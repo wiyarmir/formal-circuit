@@ -36,10 +36,12 @@ public abstract interface class es/wiyarmir/circuit/CoreCheckResult {
 	public abstract fun getDurationMs ()J
 	public abstract fun getStatesExplored ()I
 	public abstract fun getTransitionsExplored ()I
+	public fun toEither ()Larrow/core/Either;
 }
 
 public final class es/wiyarmir/circuit/CoreCheckResult$DefaultImpls {
 	public static fun assertExhausted (Les/wiyarmir/circuit/CoreCheckResult;)Les/wiyarmir/circuit/CoreCheckResult$Exhausted;
+	public static fun toEither (Les/wiyarmir/circuit/CoreCheckResult;)Larrow/core/Either;
 }
 
 public final class es/wiyarmir/circuit/CoreCheckResult$Exhausted : es/wiyarmir/circuit/CoreCheckResult {
@@ -49,10 +51,19 @@ public final class es/wiyarmir/circuit/CoreCheckResult$Exhausted : es/wiyarmir/c
 	public fun getDurationMs ()J
 	public fun getStatesExplored ()I
 	public fun getTransitionsExplored ()I
+	public fun toEither ()Larrow/core/Either;
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class es/wiyarmir/circuit/CoreCheckResult$Inconclusive : es/wiyarmir/circuit/CoreCheckResult {
+public abstract interface class es/wiyarmir/circuit/CoreCheckResult$Incomplete : es/wiyarmir/circuit/CoreCheckResult {
+}
+
+public final class es/wiyarmir/circuit/CoreCheckResult$Incomplete$DefaultImpls {
+	public static fun assertExhausted (Les/wiyarmir/circuit/CoreCheckResult$Incomplete;)Les/wiyarmir/circuit/CoreCheckResult$Exhausted;
+	public static fun toEither (Les/wiyarmir/circuit/CoreCheckResult$Incomplete;)Larrow/core/Either;
+}
+
+public final class es/wiyarmir/circuit/CoreCheckResult$Inconclusive : es/wiyarmir/circuit/CoreCheckResult$Incomplete {
 	public static final field $stable I
 	public fun <init> (Ljava/lang/String;IIJ)V
 	public fun assertExhausted ()Les/wiyarmir/circuit/CoreCheckResult$Exhausted;
@@ -60,10 +71,11 @@ public final class es/wiyarmir/circuit/CoreCheckResult$Inconclusive : es/wiyarmi
 	public final fun getReason ()Ljava/lang/String;
 	public fun getStatesExplored ()I
 	public fun getTransitionsExplored ()I
+	public fun toEither ()Larrow/core/Either;
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class es/wiyarmir/circuit/CoreCheckResult$LivenessViolated : es/wiyarmir/circuit/CoreCheckResult {
+public final class es/wiyarmir/circuit/CoreCheckResult$LivenessViolated : es/wiyarmir/circuit/CoreCheckResult$Incomplete {
 	public static final field $stable I
 	public fun <init> (Ljava/lang/String;Ljava/util/List;Ljava/util/List;Ljava/lang/Object;IIJ)V
 	public fun assertExhausted ()Les/wiyarmir/circuit/CoreCheckResult$Exhausted;
@@ -74,10 +86,11 @@ public final class es/wiyarmir/circuit/CoreCheckResult$LivenessViolated : es/wiy
 	public final fun getProperty ()Ljava/lang/String;
 	public fun getStatesExplored ()I
 	public fun getTransitionsExplored ()I
+	public fun toEither ()Larrow/core/Either;
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class es/wiyarmir/circuit/CoreCheckResult$Violated : es/wiyarmir/circuit/CoreCheckResult {
+public final class es/wiyarmir/circuit/CoreCheckResult$Violated : es/wiyarmir/circuit/CoreCheckResult$Incomplete {
 	public static final field $stable I
 	public fun <init> (Ljava/util/List;Ljava/lang/String;Ljava/lang/Object;Les/wiyarmir/circuit/StepOutcome;Ljava/lang/Throwable;IIJ)V
 	public fun assertExhausted ()Les/wiyarmir/circuit/CoreCheckResult$Exhausted;
@@ -91,6 +104,7 @@ public final class es/wiyarmir/circuit/CoreCheckResult$Violated : es/wiyarmir/ci
 	public fun getTransitionsExplored ()I
 	public final fun replayCall (Ljava/lang/String;)Ljava/lang/String;
 	public static synthetic fun replayCall$default (Les/wiyarmir/circuit/CoreCheckResult$Violated;Ljava/lang/String;ILjava/lang/Object;)Ljava/lang/String;
+	public fun toEither ()Larrow/core/Either;
 	public fun toString ()Ljava/lang/String;
 }
 
@@ -116,6 +130,17 @@ public final class es/wiyarmir/circuit/CoreModelChecker$Builder {
 
 public final class es/wiyarmir/circuit/CoreModelChecker$Companion {
 	public final fun forReducer (Ljava/lang/Object;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function3;)Les/wiyarmir/circuit/CoreModelChecker$Builder;
+}
+
+public final class es/wiyarmir/circuit/DeferredCall {
+	public static final field $stable I
+	public fun <init> ()V
+	public final fun await (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun complete (Larrow/core/Either;)Z
+	public final fun fail (Ljava/lang/Object;)Z
+	public final fun getInvocations ()I
+	public final fun isCompleted ()Z
+	public final fun succeed (Ljava/lang/Object;)Z
 }
 
 public final class es/wiyarmir/circuit/ExplorationResult {
@@ -150,6 +175,24 @@ public final class es/wiyarmir/circuit/PropertyViolation : java/lang/AssertionEr
 	public static final field $stable I
 	public fun <init> (Ljava/lang/String;Ljava/lang/Throwable;)V
 	public final fun getProperty ()Ljava/lang/String;
+}
+
+public final class es/wiyarmir/circuit/RecordingNavigator : com/slack/circuit/runtime/Navigator {
+	public static final field $stable I
+	public fun <init> ()V
+	public fun <init> (Lcom/slack/circuit/runtime/screen/Screen;)V
+	public synthetic fun <init> (Lcom/slack/circuit/runtime/screen/Screen;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun backward ()Z
+	public fun forward ()Z
+	public final fun getGoTos ()Ljava/util/List;
+	public final fun getPops ()Ljava/util/List;
+	public final fun getResetRoots ()Ljava/util/List;
+	public fun goTo (Lcom/slack/circuit/runtime/screen/Screen;)Z
+	public fun peek ()Lcom/slack/circuit/runtime/screen/Screen;
+	public fun peekBackStack ()Ljava/util/List;
+	public fun peekNavStack ()Lcom/slack/circuit/runtime/navigation/NavStackList;
+	public fun pop (Lcom/slack/circuit/runtime/screen/PopResult;)Lcom/slack/circuit/runtime/screen/Screen;
+	public fun resetRoot (Lcom/slack/circuit/runtime/screen/Screen;Lcom/slack/circuit/runtime/Navigator$StateOptions;)Ljava/util/List;
 }
 
 public final class es/wiyarmir/circuit/StepOutcome {

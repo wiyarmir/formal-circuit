@@ -56,6 +56,22 @@ public sealed interface CoreCheckResult<State, Input, Effect, Rejection> {
   public val durationMs: Long
 
   /**
+   * Non-exhausted result ([Violated], [LivenessViolated], or [Inconclusive]).
+   *
+   * Used as the left type of [toEither] so Arrow `either { ... }` blocks can compose finite-state
+   * checks with `.bind()`.
+   */
+  public sealed interface Incomplete<State, Input, Effect, Rejection> :
+    CoreCheckResult<State, Input, Effect, Rejection>
+
+  /** Converts this result into an Arrow [Either]: [Either.Right] on [Exhausted], [Either.Left] otherwise. */
+  public fun toEither(): Either<Incomplete<State, Input, Effect, Rejection>, Exhausted<State, Input, Effect, Rejection>> =
+    when (this) {
+      is Exhausted -> Either.Right(this)
+      is Incomplete -> Either.Left(this)
+    }
+
+  /**
    * Returns this result as [Exhausted], or throws an [AssertionError] with the formatted counterexample
    * or inconclusive reason.
    */
@@ -98,7 +114,7 @@ public sealed interface CoreCheckResult<State, Input, Effect, Rejection> {
     override val statesExplored: Int,
     override val transitionsExplored: Int,
     override val durationMs: Long,
-  ) : CoreCheckResult<State, Input, Effect, Rejection> {
+  ) : Incomplete<State, Input, Effect, Rejection> {
     /** Formats a human-readable replay summary for [trace]. */
     public fun replayCall(checkerExpr: String = "checker"): String =
       "$checkerExpr.replay(${trace.joinToString()})"
@@ -128,7 +144,7 @@ public sealed interface CoreCheckResult<State, Input, Effect, Rejection> {
     override val statesExplored: Int,
     override val transitionsExplored: Int,
     override val durationMs: Long,
-  ) : CoreCheckResult<State, Input, Effect, Rejection> {
+  ) : Incomplete<State, Input, Effect, Rejection> {
     override fun toString(): String = buildString {
       appendLine("'$property' liveness violated:")
       appendLine("prefix: ${prefix.ifEmpty { listOf("<start>") }.joinToString(" → ")}")
@@ -151,7 +167,7 @@ public sealed interface CoreCheckResult<State, Input, Effect, Rejection> {
     override val statesExplored: Int,
     override val transitionsExplored: Int,
     override val durationMs: Long,
-  ) : CoreCheckResult<State, Input, Effect, Rejection> {
+  ) : Incomplete<State, Input, Effect, Rejection> {
     override fun toString(): String =
       "Inconclusive($reason; states=$statesExplored, transitions=$transitionsExplored, durationMs=$durationMs)"
   }

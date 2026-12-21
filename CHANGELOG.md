@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `action(label, repeat, run)` overload on `CircuitModelChecker.Builder` and `SuspendModelChecker.Builder` for declaring repeated steps (e.g. double-taps, retries) without duplicating action blocks.
 - `maxRuns(limit)` budget on `CircuitModelChecker.Builder` and `SuspendModelChecker.Builder`, setting `ExplorationResult.truncated = true` if hit before all orderings finish.
 - `ExplorationResult.assertPassed()` (fails on violation or truncation) and `CoreCheckResult.assertExhausted()` (fails on safety violation, liveness violation, or inconclusive budget hit).
+- `DeferredCall<E, A>` (Arrow `Either`-typed suspend call gate with invocation counter), `RecordingNavigator` (non-suspending Circuit `Navigator` recording `goTos`, `pops`, `resetRoots`, and back stack), and `CoreCheckResult.toEither()` (`Either<CoreCheckResult.Incomplete, CoreCheckResult.Exhausted>`).
 
 ## [0.1.0] - 2026-12-21
 
