@@ -18,6 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Bundled agent skill at `skills/formal-circuit/SKILL.md`.
 - Guarded actions (`enabledWhen`) and witness coverage goals (`.cover(...)`, returning `ExplorationResult.Uncovered` if never reached) on `CircuitModelChecker` and `SuspendModelChecker`.
 - `CoreModelChecker.forEither(...)` and `.onRejected(...)` for direct Arrow `Either` reducer checking.
+- Deterministic virtual time (`.advanceTime(label, duration)` on `CircuitModelChecker` and `SuspendModelChecker`), firing `delay` and `withTimeout` timers in chronological order while cancelling timers on scope/screen cancellation.
 
 ### Changed
 - **Breaking (0.x):** `ExplorationResult<S>` is now a sealed interface (`Passed` | `Violated` | `Truncated` | `Uncovered`) with Arrow `toEither()` and `assertPassed()`; collapsed `leaveScreen` to a single default-parameter signature (`leaveScreen(label = "LeaveScreen", onLeave = {})`).

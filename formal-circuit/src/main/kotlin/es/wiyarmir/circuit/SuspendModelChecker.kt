@@ -5,6 +5,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * Bounded ordering explorer for plain suspend code: use cases, repositories, and SDK wrappers.
@@ -29,6 +31,7 @@ public class SuspendModelChecker<Env> private constructor(
     val label: String,
     val enabledWhen: (Env) -> Boolean,
     val run: suspend (Env) -> Unit,
+    val advanceTimeMs: Long? = null,
   )
 
   /** Builder for [SuspendModelChecker]. */
@@ -71,6 +74,25 @@ public class SuspendModelChecker<Env> private constructor(
       labels.forEach { l -> actions += SuspendAction(l, enabledWhen, run) }
     }
 
+    /**
+     * Adds an action that advances the checker's virtual clock by [duration], firing any scheduled
+     * `delay` or `withTimeout` timers up to the new time in chronological order (settling between
+     * deadlines). Without any `advanceTime` action, virtual time stays at `0` and delays never fire.
+     */
+    public fun advanceTime(
+      label: String,
+      duration: Duration,
+      enabledWhen: (env: Env) -> Boolean = { true },
+    ): Builder<Env> = apply {
+      require(!duration.isNegative()) { "duration must be non-negative" }
+      require(duration.isFinite()) { "duration must be finite" }
+      require(duration == duration.inWholeMilliseconds.milliseconds) {
+        "advanceTime requires whole-millisecond precision (got $duration)"
+      }
+      require(actions.none { it.label == label }) { "duplicate action label $label" }
+      actions += SuspendAction(label, enabledWhen, { }, advanceTimeMs = duration.inWholeMilliseconds)
+    }
+
     /** Registers a safety invariant checked at the start of each run and after every action. */
     public fun invariant(name: String, check: (env: Env) -> Unit): Builder<Env> = apply {
       invariants += name to check
@@ -108,15 +130,20 @@ public class SuspendModelChecker<Env> private constructor(
     }
 
     /** Builds an immutable [SuspendModelChecker]. */
-    public fun build(): SuspendModelChecker<Env> = SuspendModelChecker(
-      env = env,
-      actions = actions.toList(),
-      invariants = invariants.toList(),
-      eventually = eventually.toList(),
-      coverageGoals = coverageGoals.toList(),
-      fingerprint = fingerprint,
-      maxRuns = maxRuns,
-    )
+    public fun build(): SuspendModelChecker<Env> {
+      require(fingerprint == null || actions.none { it.advanceTimeMs != null }) {
+        "fingerprint pruning cannot be combined with advanceTime actions"
+      }
+      return SuspendModelChecker(
+        env = env,
+        actions = actions.toList(),
+        invariants = invariants.toList(),
+        eventually = eventually.toList(),
+        coverageGoals = coverageGoals.toList(),
+        fingerprint = fingerprint,
+        maxRuns = maxRuns,
+      )
+    }
   }
 
   /**
@@ -191,7 +218,12 @@ public class SuspendModelChecker<Env> private constructor(
       settleAndCheck()
       for (step in steps) {
         trace += step.label
-        driverScope.launch { step.run(created) }
+        val deltaMs = step.advanceTimeMs
+        if (deltaMs != null) {
+          dispatcher.advanceTimeBy(deltaMs) { settleAndCheck() }
+        } else {
+          driverScope.launch { step.run(created) }
+        }
         settleAndCheck()
       }
       enabledNext = actions.indices.filter { idx -> idx !in prefix && actions[idx].enabledWhen(created) }

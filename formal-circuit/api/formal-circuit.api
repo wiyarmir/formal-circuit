@@ -19,6 +19,8 @@ public final class es/wiyarmir/circuit/CircuitModelChecker$Builder {
 	public final fun action (Ljava/lang/String;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function3;)Les/wiyarmir/circuit/CircuitModelChecker$Builder;
 	public static synthetic fun action$default (Les/wiyarmir/circuit/CircuitModelChecker$Builder;Ljava/lang/String;ILkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function3;ILjava/lang/Object;)Les/wiyarmir/circuit/CircuitModelChecker$Builder;
 	public static synthetic fun action$default (Les/wiyarmir/circuit/CircuitModelChecker$Builder;Ljava/lang/String;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function3;ILjava/lang/Object;)Les/wiyarmir/circuit/CircuitModelChecker$Builder;
+	public final fun advanceTime-8Mi8wO0 (Ljava/lang/String;JLkotlin/jvm/functions/Function2;)Les/wiyarmir/circuit/CircuitModelChecker$Builder;
+	public static synthetic fun advanceTime-8Mi8wO0$default (Les/wiyarmir/circuit/CircuitModelChecker$Builder;Ljava/lang/String;JLkotlin/jvm/functions/Function2;ILjava/lang/Object;)Les/wiyarmir/circuit/CircuitModelChecker$Builder;
 	public final fun build ()Les/wiyarmir/circuit/CircuitModelChecker;
 	public final fun cover (Ljava/lang/String;Lkotlin/jvm/functions/Function2;)Les/wiyarmir/circuit/CircuitModelChecker$Builder;
 	public final fun eventually (Ljava/lang/String;Lkotlin/jvm/functions/Function2;)Les/wiyarmir/circuit/CircuitModelChecker$Builder;
@@ -375,6 +377,8 @@ public final class es/wiyarmir/circuit/SuspendModelChecker$Builder {
 	public final fun action (Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;)Les/wiyarmir/circuit/SuspendModelChecker$Builder;
 	public static synthetic fun action$default (Les/wiyarmir/circuit/SuspendModelChecker$Builder;Ljava/lang/String;ILkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;ILjava/lang/Object;)Les/wiyarmir/circuit/SuspendModelChecker$Builder;
 	public static synthetic fun action$default (Les/wiyarmir/circuit/SuspendModelChecker$Builder;Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;ILjava/lang/Object;)Les/wiyarmir/circuit/SuspendModelChecker$Builder;
+	public final fun advanceTime-8Mi8wO0 (Ljava/lang/String;JLkotlin/jvm/functions/Function1;)Les/wiyarmir/circuit/SuspendModelChecker$Builder;
+	public static synthetic fun advanceTime-8Mi8wO0$default (Les/wiyarmir/circuit/SuspendModelChecker$Builder;Ljava/lang/String;JLkotlin/jvm/functions/Function1;ILjava/lang/Object;)Les/wiyarmir/circuit/SuspendModelChecker$Builder;
 	public final fun build ()Les/wiyarmir/circuit/SuspendModelChecker;
 	public final fun cover (Ljava/lang/String;Lkotlin/jvm/functions/Function1;)Les/wiyarmir/circuit/SuspendModelChecker$Builder;
 	public final fun eventually (Ljava/lang/String;Lkotlin/jvm/functions/Function1;)Les/wiyarmir/circuit/SuspendModelChecker$Builder;
