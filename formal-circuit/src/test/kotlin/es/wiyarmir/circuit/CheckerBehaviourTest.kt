@@ -16,6 +16,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
 class CheckerBehaviourTest {
   data class Count(val n: Int, val sink: () -> Unit = {}) : CircuitUiState
@@ -217,6 +218,40 @@ class CheckerBehaviourTest {
       .assertPassed()
     assertEquals(3, guarded.runs)
     assertEquals(1, guarded.completeOrderings)
+
+    val trace = SuspendModelChecker.forCode { CallEnv() }
+      .action("Start") { it.result = it.call.await().getOrNull() }
+      .action("Reply", enabledWhen = { it.call.invocations > 0 }) { it.call.succeed(7) }
+      .build()
+      .recordTrace("Start", "Reply") { it.result }
+    assertEquals(listOf(null, null, 7), trace)
+
+    val circuitTrace = CircuitModelChecker.forPresenter(::CallEnv) {
+      object : Presenter<Count> {
+        @Composable
+        override fun present(): Count {
+          var n by remember { mutableIntStateOf(0) }
+          LaunchedEffect(Unit) {
+            delay(1.seconds)
+            n = 1
+          }
+          return Count(n)
+        }
+      }
+    }
+      .advanceTime("1s", 1.seconds)
+      .recreateScreen()
+      .build()
+      .recordTrace("1s", "RecreateScreen") { _, s -> s.n }
+    assertEquals(listOf(0, 1, 0), circuitTrace)
+
+    assertFailsWith<AssertionError> {
+      SuspendModelChecker.forCode { CallEnv() }
+        .action("Boom") { }
+        .invariant("always fails") { assertTrue(false) }
+        .build()
+        .recordTrace("Boom") { it.result }
+    }
 
     val uncovered = SuspendModelChecker.forCode { CallEnv() }
       .action("Reply", enabledWhen = { it.call.invocations > 0 }) { it.call.succeed(7) }

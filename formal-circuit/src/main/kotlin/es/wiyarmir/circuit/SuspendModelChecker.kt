@@ -208,15 +208,34 @@ public class SuspendModelChecker<Env> private constructor(
     }
   }
 
-  /** Runs exactly [labels] in order and throws the first violation. */
-  public fun replay(vararg labels: String) {
+  private fun resolveLabels(labels: Array<out String>): List<Int> {
     require(labels.toSet().size == labels.size) { "duplicate action label in replay" }
-    val indices = labels.map { l ->
+    return labels.map { l ->
       val idx = actions.indexOfFirst { it.label == l }
       require(idx >= 0) { "unknown action $l" }
       idx
     }
-    run(indices, covered = null).failure?.let { throw it.cause }
+  }
+
+  /** Runs exactly [labels] in order and throws the first violation. */
+  public fun replay(vararg labels: String) {
+    run(resolveLabels(labels), covered = null).failure?.let { throw it.cause }
+  }
+
+  /**
+   * Replays [labels] in order, checks all invariants and refinements, and returns [observe]
+   * evaluated at the initial settled [Env] and after every step (including virtual-time deadline
+   * batches). Throws the first violation if any check fails.
+   */
+  public fun <T> recordTrace(
+    vararg labels: String,
+    observe: (env: Env) -> T,
+  ): List<T> {
+    val observations = mutableListOf<T>()
+    run(resolveLabels(labels), covered = null) { env ->
+      observations += observe(env)
+    }.failure?.let { throw it.cause }
+    return observations.toList()
   }
 
   private class Outcome<Env>(
@@ -225,7 +244,11 @@ public class SuspendModelChecker<Env> private constructor(
     val enabledNext: List<Int>,
   )
 
-  private fun run(prefix: List<Int>, covered: MutableSet<String>?): Outcome<Env> {
+  private fun run(
+    prefix: List<Int>,
+    covered: MutableSet<String>?,
+    onSettled: ((Env) -> Unit)? = null,
+  ): Outcome<Env> {
     val steps = prefix.map { actions[it] }
     val trace = mutableListOf<String>()
     val dispatcher = StepDispatcher()
@@ -263,7 +286,7 @@ public class SuspendModelChecker<Env> private constructor(
         }
       }
 
-      fun settleAndCheck() {
+      fun settleAndCheck(record: Boolean = true) {
         settle(dispatcher) { violation != null }
         violation?.let { throw it }
         invariants.forEach { (name, c) -> guard(name) { c(created) } }
@@ -273,17 +296,19 @@ public class SuspendModelChecker<Env> private constructor(
             if (name !in covered && pred(created)) covered += name
           }
         }
+        if (record) onSettled?.invoke(created)
       }
       settleAndCheck()
       for (step in steps) {
         trace += step.label
         val deltaMs = step.advanceTimeMs
-        if (deltaMs != null) {
-          dispatcher.advanceTimeBy(deltaMs) { settleAndCheck() }
+        val recordAfterStep = if (deltaMs != null) {
+          !dispatcher.advanceTimeBy(deltaMs) { settleAndCheck(record = true) }
         } else {
           driverScope.launch { step.run(created) }
+          true
         }
-        settleAndCheck()
+        settleAndCheck(record = recordAfterStep)
       }
       enabledNext = actions.indices.filter { idx -> idx !in prefix && actions[idx].enabledWhen(created) }
       if (enabledNext.isEmpty()) eventually.forEach { (name, c) -> guard(name) { c(created) } }

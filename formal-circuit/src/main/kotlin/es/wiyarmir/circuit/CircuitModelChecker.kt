@@ -459,15 +459,34 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
     }
   }
 
-  /** Runs exactly [labels] in order and throws the first violation. */
-  public fun replay(vararg labels: String) {
+  private fun resolveLabels(labels: Array<out String>): List<Int> {
     require(labels.toSet().size == labels.size) { "duplicate action label in replay" }
-    val indices = labels.map { l ->
+    return labels.map { l ->
       val idx = actions.indexOfFirst { it.label == l }
       require(idx >= 0) { "unknown action $l" }
       idx
     }
-    run(indices, covered = null).failure?.let { throw it.cause }
+  }
+
+  /** Runs exactly [labels] in order and throws the first violation. */
+  public fun replay(vararg labels: String) {
+    run(resolveLabels(labels), covered = null).failure?.let { throw it.cause }
+  }
+
+  /**
+   * Replays [labels] in order, checks all invariants and refinements, and returns [observe]
+   * evaluated at the initial settled state and after every step (including virtual-time deadline
+   * batches). Throws the first violation if any check fails.
+   */
+  public fun <T> recordTrace(
+    vararg labels: String,
+    observe: (env: Env, state: S) -> T,
+  ): List<T> {
+    val observations = mutableListOf<T>()
+    run(resolveLabels(labels), covered = null) { env, state ->
+      observations += observe(env, state)
+    }.failure?.let { throw it.cause }
+    return observations.toList()
   }
 
   private class Outcome<S : CircuitUiState>(
@@ -477,7 +496,11 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
     val enabledNext: List<Int>,
   )
 
-  private fun run(prefix: List<Int>, covered: MutableSet<String>?): Outcome<S> {
+  private fun run(
+    prefix: List<Int>,
+    covered: MutableSet<String>?,
+    onSettled: ((Env, S) -> Unit)? = null,
+  ): Outcome<S> {
     val steps = prefix.map { actions[it] }
     val history = mutableListOf<S>()
     val trace = mutableListOf<String>()
@@ -531,10 +554,13 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
         }
       }
 
-      fun settleAndCheck() {
+      fun settleAndCheck(record: Boolean = true) {
         settle(dispatcher) { violation != null }
         violation?.let { throw it }
-        history.lastOrNull()?.let(::checkAll) // side effects may change Env without a new state
+        history.lastOrNull()?.let { s ->
+          checkAll(s) // side effects may change Env without a new state
+          if (record) onSettled?.invoke(e, s)
+        }
       }
 
       val extraLocals = if (localProviders.isEmpty()) emptyList() else localProviders.flatMap { it(e) }
@@ -562,8 +588,12 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
         val state = history.lastOrNull() ?: error("presenter produced no state")
         trace += step.label
         val deltaMs = step.advanceTimeMs
+        var recordAfterStep = true
         when {
-          deltaMs != null -> dispatcher.advanceTimeBy(deltaMs) { settleAndCheck() }
+          deltaMs != null -> {
+            val firedAtTarget = dispatcher.advanceTimeBy(deltaMs) { settleAndCheck(record = true) }
+            recordAfterStep = !firedAtTarget
+          }
 
           step.recreatesScreen -> {
             if (!leftScreen) {
@@ -578,7 +608,7 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
               screen = Job()
               scope = CoroutineScope(dispatcher + screen + exceptionHandler)
               mountPresenter()
-              settleAndCheck()
+              settleAndCheck(record = false)
               retainedRegistry.forgetUnclaimedValues()
             }
           }
@@ -592,7 +622,7 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
             runAction(step, e, state)
           }
         }
-        settleAndCheck()
+        settleAndCheck(record = recordAfterStep)
       }
       val lastState = history.lastOrNull()
       enabledNext = if (lastState == null) {
@@ -693,11 +723,13 @@ internal class StepDispatcher : CoroutineDispatcher(), Delay {
   /**
    * Advances virtual time by [deltaMs], firing every uncancelled timer due at or before the target
    * timestamp in chronological order and invoking [settleStep] after each deadline batch.
+   * Returns `true` iff a timer batch fired exactly at the target timestamp.
    */
-  fun advanceTimeBy(deltaMs: Long, settleStep: () -> Unit) {
+  fun advanceTimeBy(deltaMs: Long, settleStep: () -> Unit): Boolean {
     val target = computeDeadlineOrNull(deltaMs)
       ?: throw IllegalStateException("virtual clock overflow advancing by ${deltaMs}ms from ${nowMs}ms")
     var ticks = 0
+    var firedAtTarget = false
     while (true) {
       while (timers.peek()?.cancelled == true) timers.poll()
       val next = timers.peek()
@@ -715,8 +747,10 @@ internal class StepDispatcher : CoroutineDispatcher(), Delay {
         }
       }
       settleStep()
+      if (currentDeadline == target) firedAtTarget = true
     }
     nowMs = target
+    return firedAtTarget
   }
 
   fun runOne(): Boolean = queue.poll()?.run()?.let { true } ?: false

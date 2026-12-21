@@ -9,6 +9,7 @@ public final class es/wiyarmir/circuit/CircuitModelChecker {
 	public static final field $stable I
 	public static final field Companion Les/wiyarmir/circuit/CircuitModelChecker$Companion;
 	public final fun check ()Les/wiyarmir/circuit/ExplorationResult;
+	public final fun recordTrace ([Ljava/lang/String;Lkotlin/jvm/functions/Function2;)Ljava/util/List;
 	public final fun replay ([Ljava/lang/String;)V
 }
 
@@ -374,6 +375,7 @@ public final class es/wiyarmir/circuit/SuspendModelChecker {
 	public static final field $stable I
 	public static final field Companion Les/wiyarmir/circuit/SuspendModelChecker$Companion;
 	public final fun check ()Les/wiyarmir/circuit/ExplorationResult;
+	public final fun recordTrace ([Ljava/lang/String;Lkotlin/jvm/functions/Function1;)Ljava/util/List;
 	public final fun replay ([Ljava/lang/String;)V
 }
 

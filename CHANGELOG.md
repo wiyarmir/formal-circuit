@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Real Circuit `RetainedStateRegistry` hosting in `CircuitModelChecker` (`LocalRetainedStateRegistry`) plus `.recreateScreen(label, enabledWhen, onRecreate)` to explore configuration-change / screen-recreation interleavings where `rememberRetained` survives while plain `remember` resets and `LaunchedEffect` restarts.
 - `CircuitModelChecker.Builder.provideLocals { env -> listOf(...) }` for supplying Compose `CompositionLocal`s (such as `LocalLifecycleOwner` or app-specific locals) into presenter runs and across `recreateScreen`.
 - `CircuitModelChecker.forPresenterWithDispatcher(env = { dispatcher -> ... }, presenter)` so presenters that inject a `CoroutineDispatcher` or external `CoroutineScope` can route background `delay` / `withTimeout` work onto the checker's deterministic virtual clock.
+- `recordTrace(vararg labels, observe)` on `CircuitModelChecker` and `SuspendModelChecker`, capturing settled step-by-step observations directly from Level A runs for inspection or Level C `:formal-circuit-tla` conformance checking.
 
 ## [0.2.0] - 2026-12-21
 
