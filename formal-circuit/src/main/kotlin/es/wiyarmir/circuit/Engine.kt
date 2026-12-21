@@ -10,6 +10,8 @@ internal class PrefixOutcome<S>(
   val statesSeen: Int,
   val failure: Failure<S>?,
   val fingerprint: Any? = null,
+  val enabledNext: List<Int> = emptyList(),
+  val terminal: Boolean = false,
 )
 
 /**
@@ -23,7 +25,8 @@ internal fun <S> exploreBreadthFirst(
   n: Int,
   deduplicate: Boolean = false,
   maxRuns: Int? = null,
-  run: (prefix: List<Int>, full: Boolean) -> PrefixOutcome<S>,
+  missingCoverage: () -> List<String> = { emptyList() },
+  run: (prefix: List<Int>) -> PrefixOutcome<S>,
 ): ExplorationResult<S> {
   if (deduplicate) require(n <= MAX_BITMASK_ACTIONS) { "fingerprinting supports at most $MAX_BITMASK_ACTIONS actions" }
   if (maxRuns != null) require(maxRuns > 0) { "maxRuns must be positive" }
@@ -33,20 +36,20 @@ internal fun <S> exploreBreadthFirst(
   var states = 0
   var pruned = 0
   var frontier = listOf(emptyList<Int>())
-  for (k in 0..n) {
+  while (frontier.isNotEmpty()) {
     val next = mutableListOf<List<Int>>()
-    val seen = if (deduplicate && k < n) HashSet<Pair<Long, Any?>>() else null
+    val seen = if (deduplicate) HashSet<Pair<Long, Any?>>() else null
     for (prefix in frontier) {
       if (maxRuns != null && runs >= maxRuns) {
-        return ExplorationResult(runs, complete, states, elapsed(start), null, pruned, truncated = true)
+        return ExplorationResult.Truncated(runs, complete, states, elapsed(start), pruned)
       }
-      val outcome = run(prefix, k == n)
+      val outcome = run(prefix)
       runs++
       states += outcome.statesSeen
       if (outcome.failure != null) {
-        return ExplorationResult(runs, complete, states, elapsed(start), outcome.failure, pruned)
+        return ExplorationResult.Violated(outcome.failure, runs, complete, states, elapsed(start), pruned)
       }
-      if (k == n) {
+      if (outcome.terminal || outcome.enabledNext.isEmpty()) {
         complete++
       } else {
         val shouldExpand = if (seen != null) {
@@ -59,15 +62,19 @@ internal fun <S> exploreBreadthFirst(
           true
         }
         if (shouldExpand) {
-          for (i in 0 until n) {
-            if (i !in prefix) next += prefix + i
+          for (i in outcome.enabledNext) {
+            next += prefix + i
           }
         }
       }
     }
     frontier = next
   }
-  return ExplorationResult(runs, complete, states, elapsed(start), null, pruned)
+  val missing = missingCoverage()
+  if (missing.isNotEmpty()) {
+    return ExplorationResult.Uncovered(missing, runs, complete, states, elapsed(start), pruned)
+  }
+  return ExplorationResult.Passed(runs, complete, states, elapsed(start), pruned)
 }
 
 /**

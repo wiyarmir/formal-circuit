@@ -230,4 +230,26 @@ class CoreModelCheckerTest {
       .check()
     assertFailsWith<AssertionError> { inconclusive.assertExhausted() }
   }
+
+  @Test
+  fun `forEither and onRejected check Either-returning reducers directly`() {
+    val rejectedInputs = mutableListOf<String>()
+    val result = CoreModelChecker.forEither(
+      initial = 0,
+      inputs = { listOf(1, -1) },
+      reduce = { s, d ->
+        if (d < 0) Either.Left("negative") else Either.Right(Transition<Int, Unit>(minOf(s + d, 2)))
+      },
+    )
+      .onRejected("negative rejected with reason") { _, input, reason ->
+        assertEquals(-1, input)
+        assertEquals("negative", reason)
+        rejectedInputs += reason
+      }
+      .build()
+      .check()
+      .assertExhausted()
+    assertEquals(3, result.statesExplored)
+    assertTrue(rejectedInputs.isNotEmpty())
+  }
 }

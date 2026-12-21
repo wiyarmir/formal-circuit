@@ -65,22 +65,23 @@ val checker = CircuitModelChecker.forPresenter(::Env, ::MyQuotePresenter)
   }
   .build()
 
-val result = checker.check()
-assertNull(result.failure, result.failure?.toString())
+val result = checker.check().assertPassed()
 ```
 
 ### How to model inputs
 
 - **Streams:** use `MutableStateFlow` or `MutableSharedFlow(replay = 1)` in `Env`; each `.action(...)` emits one value.
-- **Suspend calls:** gate them with `CompletableDeferred<T>` in `Env`. One action starts the operation (e.g. tapping a button); another completes the deferred with success or failure.
+- **Suspend calls:** gate them with `DeferredCall<E, A>` (Arrow `Either`) or `CompletableDeferred<T>` in `Env`. One action starts the operation (e.g. tapping a button); another completes the gate with `succeed(...)` or `fail(...)`.
+- **Guarded actions:** pass `enabledWhen = { env, state -> ... }` to skip actions that cannot fire yet (e.g. replying before a call starts), cutting factorial blowup.
 - **Repeated inputs:** each declared action runs once per ordering. To test a double-tap, use `.action("Tap", repeat = 2) { ... }` (registers `"Tap#1"` and `"Tap#2"`).
-- **Run budget:** call `.maxRuns(limit)` to cap exploration; if hit, `result.truncated` is `true` and `result.assertPassed()` throws rather than silently passing.
+- **Witness coverage:** call `.cover("reached confirmation") { env, state -> ... }` so `check()` returns `ExplorationResult.Uncovered` (failing `assertPassed()`) if the scenario is never reached.
+- **Run budget:** call `.maxRuns(limit)` to cap exploration; if hit, `check()` returns `ExplorationResult.Truncated` and `assertPassed()` throws rather than silently passing.
 - **Navigation away:** call `.leaveScreen()` (or `.leaveScreen { env -> env.leftScreen = true }`) to dispose the presenter composition mid-run while later actions still fire.
 - **Plain `suspend` code (use cases, repositories, SDK wrappers):** use `SuspendModelChecker.forCode { scope -> Env(scope) }` and pass `scope` as your IO scope/dispatcher.
 
 ### How to read and replay a counterexample
 
-When a property fails, `result.failure.toString()` prints the shortest action sequence found and a one-line replay call:
+When a property fails, `ExplorationResult.Violated.toString()` (and `assertPassed()`) prints the shortest action sequence found and a one-line replay call:
 
 ```text
 'order at a price the user saw when tapping' violated after Price(100) → TapBuy → Price(105) → OrderReturns: ordered at 105.0, saw [100.0]

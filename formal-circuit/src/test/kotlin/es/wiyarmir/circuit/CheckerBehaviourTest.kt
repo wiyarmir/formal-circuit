@@ -14,7 +14,7 @@ import kotlinx.coroutines.yield
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertNotNull
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 class CheckerBehaviourTest {
@@ -52,7 +52,7 @@ class CheckerBehaviourTest {
         assertEquals(listOf(0, 1, 2), history.map { it.n }.distinct())
       }
       .build().check()
-    assertEquals(null, result.failure, result.failure?.toString())
+    result.assertPassed()
   }
 
   @Test
@@ -68,7 +68,7 @@ class CheckerBehaviourTest {
     }
       .action("Go") { env, _ -> env.go.complete(Unit) }
       .build().check()
-    val failure = assertNotNull(result.failure)
+    val failure = assertIs<ExplorationResult.Violated<*>>(result).failure
     assertEquals(listOf("Go"), failure.trace)
     assertTrue(generateSequence(failure.cause) { it.cause }.any { it.message == "boom" }, failure.toString())
   }
@@ -85,7 +85,7 @@ class CheckerBehaviourTest {
       }
     }
       .build().check()
-    assertEquals("settles", assertNotNull(result.failure).property)
+    assertEquals("settles", assertIs<ExplorationResult.Violated<*>>(result).failure.property)
   }
 
   @Test
@@ -116,7 +116,7 @@ class CheckerBehaviourTest {
       .invariant("at most one tap") { assertTrue(it.taps <= 1) }
       .build()
     val result = checker.check()
-    val failure = assertNotNull(result.failure)
+    val failure = assertIs<ExplorationResult.Violated<*>>(result).failure
     assertEquals(listOf("Tap#1", "Tap#2"), failure.trace)
     assertFailsWith<AssertionError> { result.assertPassed() }
   }
@@ -128,9 +128,8 @@ class CheckerBehaviourTest {
       .maxRuns(5)
       .build()
       .check()
-    assertEquals(null, result.failure)
+    assertIs<ExplorationResult.Truncated<Unit>>(result)
     assertEquals(5, result.runs)
-    assertTrue(result.truncated)
     assertFailsWith<AssertionError> { result.assertPassed() }
   }
 
@@ -161,8 +160,8 @@ class CheckerBehaviourTest {
       .maxRuns(3)
       .build()
       .check()
+    assertIs<ExplorationResult.Truncated<Count>>(circuitTruncated)
     assertEquals(3, circuitTruncated.runs)
-    assertTrue(circuitTruncated.truncated)
     assertFailsWith<AssertionError> { circuitTruncated.assertPassed() }
   }
 
@@ -199,7 +198,33 @@ class CheckerBehaviourTest {
       .leaveScreen("Leave") { error("onLeave boom") }
       .build()
       .check()
-    val failure = assertNotNull(failedLeave.failure)
+    val failure = assertIs<ExplorationResult.Violated<*>>(failedLeave).failure
     assertEquals(listOf("Leave"), failure.trace)
+  }
+
+  @Test
+  fun `enabledWhen skips disabled branches and cover rejects vacuous runs`() {
+    class CallEnv {
+      val call = DeferredCall<String, Int>()
+      var result: Int? = null
+    }
+    val guarded = SuspendModelChecker.forCode { CallEnv() }
+      .action("Start") { it.result = it.call.await().getOrNull() }
+      .action("Reply", enabledWhen = { it.call.invocations > 0 }) { it.call.succeed(7) }
+      .cover("received reply") { it.result == 7 }
+      .build()
+      .check()
+      .assertPassed()
+    assertEquals(3, guarded.runs)
+    assertEquals(1, guarded.completeOrderings)
+
+    val uncovered = SuspendModelChecker.forCode { CallEnv() }
+      .action("Reply", enabledWhen = { it.call.invocations > 0 }) { it.call.succeed(7) }
+      .cover("received reply") { it.result == 7 }
+      .build()
+      .check()
+    val u = assertIs<ExplorationResult.Uncovered<CallEnv>>(uncovered)
+    assertEquals(listOf("received reply"), u.missingGoals)
+    assertFailsWith<AssertionError> { uncovered.assertPassed() }
   }
 }

@@ -17,8 +17,7 @@ import kotlinx.coroutines.launch
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import kotlin.test.assertEquals
-import kotlin.test.assertNotNull
-import kotlin.test.assertNull
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 /** An invented quote-then-confirm screen: a live price, a Buy tap, and a slow order call. */
@@ -105,7 +104,7 @@ class QuoteConfirmTest {
   fun `safe presenter holds every property over every ordering`() {
     val result = checker(::SafePresenter).check()
     println("safe: ${result.runs} runs, ${result.completeOrderings} full orderings, ${result.statesSeen} states, ${result.durationMs} ms")
-    assertNull(result.failure, result.failure?.toString())
+    result.assertPassed()
     assertEquals(120, result.completeOrderings)
   }
 
@@ -113,7 +112,7 @@ class QuoteConfirmTest {
   fun `racy presenter fails with a shortest replayable trace`() {
     val c = checker(::RacyPresenter)
     val result = c.check()
-    val failure = assertNotNull(result.failure)
+    val failure = assertIs<ExplorationResult.Violated<*>>(result).failure
     println("racy: ${result.runs} runs, ${result.durationMs} ms\n$failure")
     assertEquals("order at a price the user saw when tapping", failure.property)
     assertEquals(listOf("Price(100)", "Tap#1", "Price(105)", "OrderReturns"), failure.trace)
@@ -137,7 +136,7 @@ class QuoteConfirmTest {
       }
       .build()
       .check()
-    assertNull(safePruned.failure, safePruned.failure?.toString())
+    safePruned.assertPassed()
     assertTrue(safePruned.prunedBranches > 0, "expected pruning")
     assertTrue(safePruned.runs < 326, "expected fewer than 326 runs, got ${safePruned.runs}")
 
@@ -155,7 +154,7 @@ class QuoteConfirmTest {
       }
       .build()
       .check()
-    val failure = assertNotNull(racyPruned.failure)
+    val failure = assertIs<ExplorationResult.Violated<*>>(racyPruned).failure
     assertEquals("order at a price the user saw when tapping", failure.property)
     assertEquals(4, failure.trace.size)
   }

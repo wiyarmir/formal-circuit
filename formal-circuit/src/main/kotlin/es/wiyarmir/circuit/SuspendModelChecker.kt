@@ -18,35 +18,57 @@ import kotlinx.coroutines.launch
  */
 public class SuspendModelChecker<Env> private constructor(
   private val env: (CoroutineScope) -> Env,
-  private val actions: List<Pair<String, suspend (Env) -> Unit>>,
+  private val actions: List<SuspendAction<Env>>,
   private val invariants: List<Pair<String, (Env) -> Unit>>,
   private val eventually: List<Pair<String, (Env) -> Unit>>,
+  private val coverageGoals: List<Pair<String, (Env) -> Boolean>>,
   private val fingerprint: ((Env) -> Any?)?,
   private val maxRuns: Int?,
 ) {
+  private class SuspendAction<Env>(
+    val label: String,
+    val enabledWhen: (Env) -> Boolean,
+    val run: suspend (Env) -> Unit,
+  )
+
   /** Builder for [SuspendModelChecker]. */
   public class Builder<Env>(private val env: (CoroutineScope) -> Env) {
-    private val actions = mutableListOf<Pair<String, suspend (Env) -> Unit>>()
+    private val actions = mutableListOf<SuspendAction<Env>>()
     private val invariants = mutableListOf<Pair<String, (Env) -> Unit>>()
     private val eventually = mutableListOf<Pair<String, (Env) -> Unit>>()
+    private val coverageGoals = mutableListOf<Pair<String, (Env) -> Boolean>>()
     private var fingerprint: ((Env) -> Any?)? = null
     private var maxRuns: Int? = null
 
-    /** Registers a step to launch in every explored ordering. Labels must be unique. */
-    public fun action(label: String, run: suspend (env: Env) -> Unit): Builder<Env> = apply {
-      require(actions.none { it.first == label }) { "duplicate action label $label" }
-      actions += label to run
+    /**
+     * Registers a step to launch in explored orderings. Labels must be unique.
+     *
+     * When [enabledWhen] returns `false` on the settled [Env], this action is skipped as the next step
+     * from that prefix.
+     */
+    public fun action(
+      label: String,
+      enabledWhen: (env: Env) -> Boolean = { true },
+      run: suspend (env: Env) -> Unit,
+    ): Builder<Env> = apply {
+      require(actions.none { it.label == label }) { "duplicate action label $label" }
+      actions += SuspendAction(label, enabledWhen, run)
     }
 
     /**
      * Registers [repeat] copies of the same step (`label` when `repeat == 1`, or `"$label#1"` ..
      * `"$label#$repeat"` when `repeat > 1`).
      */
-    public fun action(label: String, repeat: Int, run: suspend (env: Env) -> Unit): Builder<Env> = apply {
+    public fun action(
+      label: String,
+      repeat: Int,
+      enabledWhen: (env: Env) -> Boolean = { true },
+      run: suspend (env: Env) -> Unit,
+    ): Builder<Env> = apply {
       require(repeat >= 1) { "repeat must be at least 1" }
       val labels = if (repeat == 1) listOf(label) else (1..repeat).map { "$label#$it" }
-      labels.forEach { l -> require(actions.none { it.first == l }) { "duplicate action label $l" } }
-      labels.forEach { l -> actions += l to run }
+      labels.forEach { l -> require(actions.none { it.label == l }) { "duplicate action label $l" } }
+      labels.forEach { l -> actions += SuspendAction(l, enabledWhen, run) }
     }
 
     /** Registers a safety invariant checked at the start of each run and after every action. */
@@ -54,9 +76,18 @@ public class SuspendModelChecker<Env> private constructor(
       invariants += name to check
     }
 
-    /** Registers an end-of-run property checked once after a full ordering completes. */
+    /** Registers an end-of-run property checked once a terminal ordering completes. */
     public fun eventually(name: String, check: (env: Env) -> Unit): Builder<Env> = apply {
       eventually += name to check
+    }
+
+    /**
+     * Declares a reachability witness goal that must hold on at least one settled [Env] across the
+     * exploration. If never reached, [check] returns [ExplorationResult.Uncovered].
+     */
+    public fun cover(name: String, predicate: (env: Env) -> Boolean): Builder<Env> = apply {
+      require(coverageGoals.none { it.first == name }) { "duplicate coverage goal $name" }
+      coverageGoals += name to predicate
     }
 
     /**
@@ -68,8 +99,8 @@ public class SuspendModelChecker<Env> private constructor(
     }
 
     /**
-     * Caps total prefix and full runs executed by [check]. When hit, [check] returns an
-     * [ExplorationResult] with [ExplorationResult.truncated] set to `true` (never a silent pass).
+     * Caps total prefix and full runs executed by [check]. When hit, [check] returns
+     * [ExplorationResult.Truncated] (never a silent pass).
      */
     public fun maxRuns(limit: Int): Builder<Env> = apply {
       require(limit > 0) { "maxRuns must be positive" }
@@ -77,34 +108,59 @@ public class SuspendModelChecker<Env> private constructor(
     }
 
     /** Builds an immutable [SuspendModelChecker]. */
-    public fun build(): SuspendModelChecker<Env> =
-      SuspendModelChecker(env, actions.toList(), invariants.toList(), eventually.toList(), fingerprint, maxRuns)
+    public fun build(): SuspendModelChecker<Env> = SuspendModelChecker(
+      env = env,
+      actions = actions.toList(),
+      invariants = invariants.toList(),
+      eventually = eventually.toList(),
+      coverageGoals = coverageGoals.toList(),
+      fingerprint = fingerprint,
+      maxRuns = maxRuns,
+    )
   }
 
   /**
    * Explores action prefixes breadth-first: every k-length ordering runs before any (k+1)-length one, so
    * the first failure has the fewest actions.
    */
-  public fun check(): ExplorationResult<Env> = exploreBreadthFirst(
-    n = actions.size,
-    deduplicate = fingerprint != null,
-    maxRuns = maxRuns,
-  ) { prefix, full ->
-    val (failure, fp) = run(prefix.map { actions[it] }, full)
-    PrefixOutcome(0, failure, fp)
+  public fun check(): ExplorationResult<Env> {
+    val covered = HashSet<String>()
+    return exploreBreadthFirst(
+      n = actions.size,
+      deduplicate = fingerprint != null,
+      maxRuns = maxRuns,
+      missingCoverage = { coverageGoals.map { it.first }.filter { it !in covered } },
+    ) { prefix ->
+      val outcome = run(prefix, covered)
+      PrefixOutcome(
+        statesSeen = 0,
+        failure = outcome.failure,
+        fingerprint = outcome.fingerprint,
+        enabledNext = outcome.enabledNext,
+        terminal = outcome.enabledNext.isEmpty(),
+      )
+    }
   }
 
   /** Runs exactly [labels] in order and throws the first violation. */
   public fun replay(vararg labels: String) {
     require(labels.toSet().size == labels.size) { "duplicate action label in replay" }
-    val steps = labels.map { l -> actions.single { it.first == l } }
-    run(steps, checkEventually = steps.size == actions.size).first?.let { throw it.cause }
+    val indices = labels.map { l ->
+      val idx = actions.indexOfFirst { it.label == l }
+      require(idx >= 0) { "unknown action $l" }
+      idx
+    }
+    run(indices, covered = null).failure?.let { throw it.cause }
   }
 
-  private fun run(
-    steps: List<Pair<String, suspend (Env) -> Unit>>,
-    checkEventually: Boolean,
-  ): Pair<Failure<Env>?, Any?> {
+  private class Outcome<Env>(
+    val failure: Failure<Env>?,
+    val fingerprint: Any?,
+    val enabledNext: List<Int>,
+  )
+
+  private fun run(prefix: List<Int>, covered: MutableSet<String>?): Outcome<Env> {
+    val steps = prefix.map { actions[it] }
     val trace = mutableListOf<String>()
     val dispatcher = StepDispatcher()
     var violation: Throwable? = null
@@ -115,6 +171,7 @@ public class SuspendModelChecker<Env> private constructor(
     var e: Env? = null
     var failure: Failure<Env>? = null
     var fp: Any? = null
+    var enabledNext: List<Int> = emptyList()
     fun recordFailure(t: Throwable) {
       val property = (t as? PropertyViolation)?.property ?: "code runs without error"
       failure = Failure(trace.toList(), property, e, t)
@@ -125,14 +182,20 @@ public class SuspendModelChecker<Env> private constructor(
         settle(dispatcher) { violation != null }
         violation?.let { throw it }
         invariants.forEach { (name, c) -> guard(name) { c(created) } }
+        if (covered != null) {
+          for ((name, pred) in coverageGoals) {
+            if (name !in covered && pred(created)) covered += name
+          }
+        }
       }
       settleAndCheck()
-      for ((label, action) in steps) {
-        trace += label
-        driverScope.launch { action(created) }
+      for (step in steps) {
+        trace += step.label
+        driverScope.launch { step.run(created) }
         settleAndCheck()
       }
-      if (checkEventually) eventually.forEach { (name, c) -> guard(name) { c(created) } }
+      enabledNext = actions.indices.filter { idx -> idx !in prefix && actions[idx].enabledWhen(created) }
+      if (enabledNext.isEmpty()) eventually.forEach { (name, c) -> guard(name) { c(created) } }
       fp = fingerprint?.invoke(created)
     } catch (t: Throwable) {
       recordFailure(t)
@@ -142,11 +205,11 @@ public class SuspendModelChecker<Env> private constructor(
       dispatcher.drain()
       if (failure == null) violation?.let(::recordFailure)
     }
-    return failure to fp
+    return Outcome(failure, fp, enabledNext)
   }
 
   public companion object {
-    /** Starts building a checker for plain suspend code wired through [env]. */
+    /** Starts building a checker for plain suspend code wired through a per-run [Env]. */
     public fun <Env> forCode(env: (CoroutineScope) -> Env): Builder<Env> = Builder(env)
   }
 }

@@ -2,6 +2,7 @@ package es.wiyarmir.circuit
 
 import app.cash.molecule.RecompositionMode
 import app.cash.molecule.launchMolecule
+import arrow.core.Either
 import com.slack.circuit.runtime.CircuitUiState
 import com.slack.circuit.runtime.presenter.Presenter
 import kotlinx.coroutines.CancellableContinuation
@@ -30,13 +31,14 @@ public class Action<Env, S : CircuitUiState> internal constructor(
   public val label: String,
   /** The step body executed against the fresh [Env] and latest [CircuitUiState]. */
   public val run: suspend (env: Env, state: S) -> Unit,
+  internal val enabledWhen: (env: Env, state: S) -> Boolean = { _, _ -> true },
   internal val leavesScreen: Boolean = false,
 ) {
   /** Creates a user-declared action with [label] and [run]. */
   public constructor(
     label: String,
     run: suspend (env: Env, state: S) -> Unit,
-  ) : this(label, run, leavesScreen = false)
+  ) : this(label, run, enabledWhen = { _, _ -> true }, leavesScreen = false)
 }
 
 /**
@@ -63,52 +65,105 @@ public class Failure<S>(
 }
 
 /**
- * Summary of a bounded exploration run.
+ * Result of a bounded exploration run ([CircuitModelChecker] or [SuspendModelChecker]).
  *
- * A `null` [failure] means no ordering of the declared actions broke a property under the checker's FIFO
- * dispatcher; it proves nothing beyond that bound.
- *
- * @property runs Total prefix and full runs executed.
- * @property completeOrderings Number of full-length action permutations that completed without violation.
- * @property statesSeen Total states emitted across all runs.
- * @property durationMs Wall-clock time spent in milliseconds.
- * @property failure The shortest failing trace found, or `null` if all explored runs passed.
- * @property prunedBranches Number of prefix branches pruned because an earlier prefix with the same
- *   executed action set reached an equal state fingerprint.
- * @property truncated `true` if exploration stopped early because `maxRuns` was reached before all
- *   prefixes were explored.
+ * A [Passed] result means every explored ordering of the declared actions satisfied all properties and
+ * reached every declared coverage goal under the checker's single-threaded FIFO dispatcher; it proves
+ * nothing beyond that bound.
  */
-public class ExplorationResult<S>(
-  public val runs: Int,
-  public val completeOrderings: Int,
-  public val statesSeen: Int,
-  public val durationMs: Long,
-  public val failure: Failure<S>?,
-  public val prunedBranches: Int = 0,
-  public val truncated: Boolean = false,
-) {
-  /** Binary-compatible constructor for callers compiled against 0.1.0. */
-  public constructor(
-    runs: Int,
-    completeOrderings: Int,
-    statesSeen: Int,
-    durationMs: Long,
-    failure: Failure<S>?,
-    prunedBranches: Int = 0,
-  ) : this(runs, completeOrderings, statesSeen, durationMs, failure, prunedBranches, truncated = false)
+public sealed interface ExplorationResult<S> {
+  /** Total prefix and full runs executed. */
+  public val runs: Int
+
+  /** Number of terminal action orderings that completed without violation. */
+  public val completeOrderings: Int
+
+  /** Total states emitted across all runs. */
+  public val statesSeen: Int
+
+  /** Wall-clock time spent in milliseconds. */
+  public val durationMs: Long
 
   /**
-   * Throws an [AssertionError] with the formatted counterexample if [failure] is non-null, or if
-   * exploration was [truncated] before finishing all orderings. Returns `this` on a complete pass.
+   * Number of prefix branches pruned because an earlier prefix with the same executed action set
+   * reached an equal state fingerprint.
    */
-  public fun assertPassed(): ExplorationResult<S> {
-    failure?.let { throw AssertionError(it.toString(), it.cause) }
-    if (truncated) {
-      throw AssertionError(
-        "Exploration stopped early after $runs runs (maxRuns reached) before finishing all orderings",
-      )
-    }
-    return this
+  public val prunedBranches: Int
+
+  /** Non-passing exploration result ([Violated], [Truncated], or [Uncovered]). */
+  public sealed interface Failed<S> : ExplorationResult<S>
+
+  /** Converts this result into an Arrow [Either]: [Either.Right] on [Passed], [Either.Left] otherwise. */
+  public fun toEither(): Either<Failed<S>, Passed<S>> = when (this) {
+    is Passed -> Either.Right(this)
+    is Failed -> Either.Left(this)
+  }
+
+  /**
+   * Returns this result as [Passed], or throws an [AssertionError] with the formatted counterexample,
+   * truncation notice, or list of unreached coverage goals.
+   */
+  public fun assertPassed(): Passed<S> = when (this) {
+    is Passed -> this
+
+    is Violated -> throw AssertionError(failure.toString(), failure.cause)
+
+    is Truncated -> throw AssertionError(
+      "Exploration stopped early after $runs runs (maxRuns reached) before finishing all orderings",
+    )
+
+    is Uncovered -> throw AssertionError(
+      "Required coverage goals were never reached across $runs runs: ${missingGoals.joinToString()}",
+    )
+  }
+
+  /** All explored orderings passed and every declared coverage goal was witnessed at least once. */
+  public class Passed<S>(
+    override val runs: Int,
+    override val completeOrderings: Int,
+    override val statesSeen: Int,
+    override val durationMs: Long,
+    override val prunedBranches: Int = 0,
+  ) : ExplorationResult<S> {
+    override fun toString(): String =
+      "Passed(runs=$runs, completeOrderings=$completeOrderings, statesSeen=$statesSeen, durationMs=$durationMs)"
+  }
+
+  /** A property was violated on a shortest discovered prefix ([failure]). */
+  public class Violated<S>(
+    public val failure: Failure<S>,
+    override val runs: Int,
+    override val completeOrderings: Int,
+    override val statesSeen: Int,
+    override val durationMs: Long,
+    override val prunedBranches: Int = 0,
+  ) : Failed<S> {
+    override fun toString(): String = failure.toString()
+  }
+
+  /** Exploration stopped early because `maxRuns` was hit before all prefixes were explored. */
+  public class Truncated<S>(
+    override val runs: Int,
+    override val completeOrderings: Int,
+    override val statesSeen: Int,
+    override val durationMs: Long,
+    override val prunedBranches: Int = 0,
+  ) : Failed<S> {
+    override fun toString(): String =
+      "Truncated(runs=$runs, completeOrderings=$completeOrderings, statesSeen=$statesSeen, durationMs=$durationMs)"
+  }
+
+  /** No property failed, but one or more `.cover(...)` witness goals were never reached. */
+  public class Uncovered<S>(
+    public val missingGoals: List<String>,
+    override val runs: Int,
+    override val completeOrderings: Int,
+    override val statesSeen: Int,
+    override val durationMs: Long,
+    override val prunedBranches: Int = 0,
+  ) : Failed<S> {
+    override fun toString(): String =
+      "Uncovered(missingGoals=$missingGoals, runs=$runs, completeOrderings=$completeOrderings)"
   }
 }
 
@@ -135,6 +190,7 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
   private val actions: List<Action<Env, S>>,
   private val invariants: List<Pair<String, (Env, S) -> Unit>>,
   private val eventually: List<Pair<String, (Env, List<S>) -> Unit>>,
+  private val coverageGoals: List<Pair<String, (Env, S) -> Boolean>>,
   private val timeout: Duration,
   private val fingerprint: ((Env, S?) -> Any?)?,
   private val maxRuns: Int?,
@@ -147,25 +203,40 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
     private val actions = mutableListOf<Action<Env, S>>()
     private val invariants = mutableListOf<Pair<String, (Env, S) -> Unit>>()
     private val eventually = mutableListOf<Pair<String, (Env, List<S>) -> Unit>>()
+    private val coverageGoals = mutableListOf<Pair<String, (Env, S) -> Boolean>>()
     private var timeout = 10.seconds
     private var fingerprint: ((Env, S?) -> Any?)? = null
     private var maxRuns: Int? = null
 
-    /** Registers a step to include in every explored ordering. Labels must be unique. */
-    public fun action(label: String, run: suspend (env: Env, state: S) -> Unit): Builder<Env, S> = apply {
+    /**
+     * Registers a step to include in explored orderings. Labels must be unique.
+     *
+     * When [enabledWhen] returns `false` on the settled `(env, state)`, this action is not scheduled
+     * as the next step from that prefix, avoiding unreachable runs and cutting factorial blowup.
+     */
+    public fun action(
+      label: String,
+      enabledWhen: (env: Env, state: S) -> Boolean = { _, _ -> true },
+      run: suspend (env: Env, state: S) -> Unit,
+    ): Builder<Env, S> = apply {
       require(actions.none { it.label == label }) { "duplicate action label $label" }
-      actions += Action(label, run)
+      actions += Action(label, run, enabledWhen = enabledWhen)
     }
 
     /**
      * Registers [repeat] copies of the same step (`label` when `repeat == 1`, or `"$label#1"` ..
      * `"$label#$repeat"` when `repeat > 1`). Useful for double-taps and retries.
      */
-    public fun action(label: String, repeat: Int, run: suspend (env: Env, state: S) -> Unit): Builder<Env, S> = apply {
+    public fun action(
+      label: String,
+      repeat: Int,
+      enabledWhen: (env: Env, state: S) -> Boolean = { _, _ -> true },
+      run: suspend (env: Env, state: S) -> Unit,
+    ): Builder<Env, S> = apply {
       require(repeat >= 1) { "repeat must be at least 1" }
       val labels = if (repeat == 1) listOf(label) else (1..repeat).map { "$label#$it" }
       labels.forEach { l -> require(actions.none { it.label == l }) { "duplicate action label $l" } }
-      labels.forEach { l -> actions += Action(l, run) }
+      labels.forEach { l -> actions += Action(l, run, enabledWhen = enabledWhen) }
     }
 
     /** Registers a safety invariant checked on every emitted state and after every action. */
@@ -173,21 +244,29 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
       invariants += name to check
     }
 
-    /** Registers an end-of-run property checked once all actions have run and the presenter has settled. */
+    /** Registers an end-of-run property checked once a terminal ordering has settled. */
     public fun eventually(name: String, check: (env: Env, history: List<S>) -> Unit): Builder<Env, S> = apply {
       eventually += name to check
     }
 
-    /** Adds an action that disposes the presenter, as navigating away does. Later actions still run. */
-    public fun leaveScreen(label: String = "LeaveScreen"): Builder<Env, S> =
-      leaveScreen(label) { }
+    /**
+     * Declares a reachability witness goal that must hold on at least one emitted or settled state across
+     * the exploration. If never reached, [check] returns [ExplorationResult.Uncovered] (preventing vacuous passes).
+     */
+    public fun cover(name: String, predicate: (env: Env, state: S) -> Boolean): Builder<Env, S> = apply {
+      require(coverageGoals.none { it.first == name }) { "duplicate coverage goal $name" }
+      coverageGoals += name to predicate
+    }
 
     /**
      * Adds an action that requests cancellation of the presenter (as navigating away does), then
      * invokes [onLeave] on the per-run [Env] before settling. Later actions still run and can observe
      * state set in [onLeave].
      */
-    public fun leaveScreen(label: String = "LeaveScreen", onLeave: (env: Env) -> Unit): Builder<Env, S> = apply {
+    public fun leaveScreen(
+      label: String = "LeaveScreen",
+      onLeave: (env: Env) -> Unit = {},
+    ): Builder<Env, S> = apply {
       require(actions.none { it.label == label }) { "duplicate action label $label" }
       actions += Action(label, { e, _ -> onLeave(e) }, leavesScreen = true)
     }
@@ -207,8 +286,8 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
     public fun timeout(duration: Duration): Builder<Env, S> = apply { timeout = duration }
 
     /**
-     * Caps total prefix and full runs executed by [check]. When hit, [check] returns an
-     * [ExplorationResult] with [ExplorationResult.truncated] set to `true` (never a silent pass).
+     * Caps total prefix and full runs executed by [check]. When hit, [check] returns
+     * [ExplorationResult.Truncated] (never a silent pass).
      */
     public fun maxRuns(limit: Int): Builder<Env, S> = apply {
       require(limit > 0) { "maxRuns must be positive" }
@@ -226,6 +305,7 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
         actions = actions.toList(),
         invariants = invariants.toList(),
         eventually = eventually.toList(),
+        coverageGoals = coverageGoals.toList(),
         timeout = timeout,
         fingerprint = fingerprint,
         maxRuns = maxRuns,
@@ -237,34 +317,51 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
    * Explores action prefixes breadth-first: every k-length ordering runs before any (k+1)-length one, so
    * the first failure has the fewest actions. Total runs are at most the sum of n!/(n-k)!, about e·n!.
    */
-  public fun check(): ExplorationResult<S> = exploreBreadthFirst(
-    n = actions.size,
-    deduplicate = fingerprint != null,
-    maxRuns = maxRuns,
-  ) { prefix, full ->
-    val outcome = run(prefix.map { actions[it] }, checkEventually = full)
-    PrefixOutcome(outcome.history.size, outcome.failure, outcome.fingerprint)
+  public fun check(): ExplorationResult<S> {
+    val covered = HashSet<String>()
+    return exploreBreadthFirst(
+      n = actions.size,
+      deduplicate = fingerprint != null,
+      maxRuns = maxRuns,
+      missingCoverage = { coverageGoals.map { it.first }.filter { it !in covered } },
+    ) { prefix ->
+      val outcome = run(prefix, covered)
+      PrefixOutcome(
+        statesSeen = outcome.history.size,
+        failure = outcome.failure,
+        fingerprint = outcome.fingerprint,
+        enabledNext = outcome.enabledNext,
+        terminal = outcome.enabledNext.isEmpty(),
+      )
+    }
   }
 
   /** Runs exactly [labels] in order and throws the first violation. */
   public fun replay(vararg labels: String) {
     require(labels.toSet().size == labels.size) { "duplicate action label in replay" }
-    val steps = labels.map { l -> actions.single { it.label == l } }
-    run(steps, checkEventually = steps.size == actions.size).failure?.let { throw it.cause }
+    val indices = labels.map { l ->
+      val idx = actions.indexOfFirst { it.label == l }
+      require(idx >= 0) { "unknown action $l" }
+      idx
+    }
+    run(indices, covered = null).failure?.let { throw it.cause }
   }
 
   private class Outcome<S : CircuitUiState>(
     val history: List<S>,
     val failure: Failure<S>?,
     val fingerprint: Any?,
+    val enabledNext: List<Int>,
   )
 
-  private fun run(steps: List<Action<Env, S>>, checkEventually: Boolean): Outcome<S> {
+  private fun run(prefix: List<Int>, covered: MutableSet<String>?): Outcome<S> {
+    val steps = prefix.map { actions[it] }
     val history = mutableListOf<S>()
     val trace = mutableListOf<String>()
     var failure: Failure<S>? = null
     var failedState: S? = null // the state an emission-time invariant rejected
     var fp: Any? = null
+    var enabledNext: List<Int> = emptyList()
     fun fail(t: Throwable) {
       val property = (t as? PropertyViolation)?.property ?: "presenter runs without error"
       failure = Failure(trace.toList(), property, failedState ?: history.lastOrNull(), t)
@@ -280,7 +377,14 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
       val e = env()
 
       // States are checked as they are emitted, against Env as it is at that moment.
-      fun checkAll(s: S) = invariants.forEach { (name, c) -> guard(name) { c(e, s) } }
+      fun checkAll(s: S) {
+        invariants.forEach { (name, c) -> guard(name) { c(e, s) } }
+        if (covered != null) {
+          for ((name, pred) in coverageGoals) {
+            if (name !in covered && pred(e, s)) covered += name
+          }
+        }
+      }
       fun settleAndCheck() {
         settle(dispatcher) { violation != null }
         violation?.let { throw it }
@@ -302,8 +406,14 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
         runAction(step, e, state)
         settleAndCheck()
       }
-      if (checkEventually) eventually.forEach { (name, c) -> guard(name) { c(e, history) } }
-      fp = fingerprint?.invoke(e, history.lastOrNull())
+      val lastState = history.lastOrNull()
+      enabledNext = if (lastState == null) {
+        emptyList()
+      } else {
+        actions.indices.filter { idx -> idx !in prefix && actions[idx].enabledWhen(e, lastState) }
+      }
+      if (enabledNext.isEmpty()) eventually.forEach { (name, c) -> guard(name) { c(e, history) } }
+      fp = fingerprint?.invoke(e, lastState)
     } catch (t: Throwable) {
       fail(t)
     } finally {
@@ -311,7 +421,7 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
       dispatcher.drain()
       if (failure == null) violation?.let(::fail)
     }
-    return Outcome(history, failure, fp)
+    return Outcome(history, failure, fp, enabledNext)
   }
 
   /** Presenter work only runs between actions, so an action that waits on the presenter can only time out. */
