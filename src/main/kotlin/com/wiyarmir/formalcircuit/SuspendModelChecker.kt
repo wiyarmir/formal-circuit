@@ -59,6 +59,7 @@ public class SuspendModelChecker<Env> private constructor(
 
   /** Runs exactly [labels] in order and throws the first violation. */
   public fun replay(vararg labels: String) {
+    require(labels.toSet().size == labels.size) { "duplicate action label in replay" }
     val steps = labels.map { l -> actions.single { it.first == l } }
     run(steps, checkEventually = steps.size == actions.size)?.let { throw it.cause }
   }
@@ -67,12 +68,18 @@ public class SuspendModelChecker<Env> private constructor(
     val trace = mutableListOf<String>()
     val dispatcher = StepDispatcher()
     var violation: Throwable? = null
-    val scope = CoroutineScope(
-      dispatcher + Job() + CoroutineExceptionHandler { _, t -> if (violation == null) violation = t },
-    )
+    val handler = CoroutineExceptionHandler { _, t -> if (violation == null) violation = t }
+    // Separate scopes: cancelling the environment scope must not stop subsequent actions from launching.
+    val driverScope = CoroutineScope(dispatcher + Job() + handler)
+    val envScope = CoroutineScope(dispatcher + Job() + handler)
     var e: Env? = null
+    var failure: Failure<Env>? = null
+    fun recordFailure(t: Throwable) {
+      val property = (t as? PropertyViolation)?.property ?: "code runs without error"
+      failure = Failure(trace.toList(), property, e, t)
+    }
     try {
-      val created = env(scope).also { e = it }
+      val created = env(envScope).also { e = it }
       fun settleAndCheck() {
         settle(dispatcher) { violation != null }
         violation?.let { throw it }
@@ -81,18 +88,19 @@ public class SuspendModelChecker<Env> private constructor(
       settleAndCheck()
       for ((label, action) in steps) {
         trace += label
-        scope.launch { action(created) }
+        driverScope.launch { action(created) }
         settleAndCheck()
       }
       if (checkEventually) eventually.forEach { (name, c) -> guard(name) { c(created) } }
-      return null
     } catch (t: Throwable) {
-      val property = (t as? PropertyViolation)?.property ?: "code runs without error"
-      return Failure(trace.toList(), property, e, t)
+      recordFailure(t)
     } finally {
-      scope.cancel()
+      driverScope.cancel()
+      envScope.cancel()
       dispatcher.drain()
+      if (failure == null) violation?.let(::recordFailure)
     }
+    return failure
   }
 
   public companion object {

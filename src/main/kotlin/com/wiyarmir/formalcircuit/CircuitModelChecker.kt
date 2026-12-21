@@ -158,6 +158,7 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
 
   /** Runs exactly [labels] in order and throws the first violation. */
   public fun replay(vararg labels: String) {
+    require(labels.toSet().size == labels.size) { "duplicate action label in replay" }
     val steps = labels.map { l -> actions.single { it.label == l } }
     run(steps, checkEventually = steps.size == actions.size).failure?.let { throw it.cause }
   }
@@ -211,6 +212,7 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
     } finally {
       screen.cancel()
       dispatcher.drain()
+      if (failure == null) violation?.let(::fail)
     }
     return Outcome(history, failure)
   }

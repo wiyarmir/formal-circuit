@@ -43,7 +43,8 @@ internal fun settle(dispatcher: StepDispatcher, violated: () -> Boolean) {
     Snapshot.sendApplyNotifications()
     var tasks = 0
     while (!violated() && dispatcher.runOne()) {
-      if (++tasks == MAX_TASKS_PER_ROUND) {
+      tasks++
+      if (tasks > MAX_TASKS_PER_ROUND) {
         throw PropertyViolation("settles", IllegalStateException("over $MAX_TASKS_PER_ROUND tasks in one round"))
       }
     }
