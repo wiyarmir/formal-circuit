@@ -122,11 +122,16 @@ public class TlcRunner(
     cfgFile: Path,
     checkDeadlock: Boolean = true,
   ): TlcResult {
-    val metaDir = Files.createTempDirectory("formal-circuit-tlc")
+    val workDir = Files.createTempDirectory("formal-circuit-tlc")
     try {
+      val metaDir = workDir.resolve("meta")
+      val contractsDir = workDir.resolve("contracts")
+      Files.createDirectories(metaDir)
+      BundledTlaContracts.stageTo(contractsDir)
       val args = buildList {
         add(javaBinary.toString())
         add("-XX:+UseParallelGC")
+        add("-DTLA-Library=${contractsDir.toAbsolutePath()}")
         add("-cp")
         add(tla2toolsJar.toAbsolutePath().toString())
         add("tlc2.TLC")
@@ -148,7 +153,7 @@ public class TlcRunner(
       val exitCode = process.waitFor()
       return parseTlcResult(output, exitCode)
     } finally {
-      metaDir.toFile().deleteRecursively()
+      workDir.toFile().deleteRecursively()
     }
   }
 
