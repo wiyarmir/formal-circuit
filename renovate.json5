@@ -1,0 +1,25 @@
+{
+  $schema: 'https://docs.renovatebot.com/renovate-schema.json',
+  extends: [
+    'config:recommended',
+  ],
+  ignorePresets: [
+    // Track the latest JDK rather than pinning to older LTS lines.
+    'workarounds:javaLTSVersions',
+  ],
+  customManagers: [
+    // Update .github/.java-version with the latest JDK major version.
+    {
+      customType: 'regex',
+      managerFilePatterns: [
+        '/\\.java-version$/',
+      ],
+      matchStrings: [
+        '(?<currentValue>.*)\\n',
+      ],
+      datasourceTemplate: 'java-version',
+      depNameTemplate: 'java',
+      extractVersionTemplate: '^(?<version>\\d+)',
+    },
+  ],
+}
