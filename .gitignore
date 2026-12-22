@@ -4,3 +4,4 @@ build
 *.iml
 *.swp
 local.properties
+.kotlin/
