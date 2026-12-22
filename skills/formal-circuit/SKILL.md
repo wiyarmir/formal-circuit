@@ -11,7 +11,7 @@ Describe every passing check as **checked at bounds**. Name the property, the de
 
 | Level | API | Use when |
 | --- | --- | --- |
-| **A — Bounded real code** | `CircuitModelChecker`, `SuspendModelChecker` | Checking a real Slack Circuit `Presenter` or `suspend` use case across every ordering of 2–7 declared actions under single-threaded FIFO dispatch (flows, `DeferredCall`, taps, `enabledWhen` guards, `advanceTime` virtual clock, `recreateScreen` config changes with real `rememberRetained`, `provideLocals`, `forPresenterWithDispatcher`, `leaveScreen`, `.cover(...)` witnesses, `.refines(coreSpec)` stuttering refinement). |
+| **A — Bounded real code** | `CircuitModelChecker`, `SuspendModelChecker` | Checking a real Slack Circuit `Presenter` or `suspend` use case across every ordering of 2–7 declared actions under single-threaded FIFO dispatch (flows, `DeferredCall`, taps, `enabledWhen` guards, `.setup` suspend seeding, `advanceTime` virtual clock, `recreateScreen` config changes with real `rememberRetained` + `rememberSaveable`, `processDeath`, `provideLocals`, `forPresenterWithDispatcher`, `leaveScreen`, `.cover(...)` witnesses, `.continueOnViolation`, `.formatState`, `.refines(coreSpec)` stuttering refinement). |
 | **B — Exhaustive finite-state core** | `CoreModelChecker` (`forReducer`, `forEither`), `checkEquivalence` | Exhaustively checking all reachable states, rejections (`Either.Left` via `onStep`/`onRejected`), emitted effects, weak-fairness `leadsTo` liveness, or observational equivalence of a rewrite on a pure Arrow `Raise`/`Either` reducer (excluding the Compose shell and effect interpreter). |
 | **C — Protocol & trace conformance** | `:formal-circuit-tla` (`TlcRunner`, `verifyContract`, `validateRecords`, `recordCoreTrace`) | Checking a TLA+ protocol spec against bundled contracts (`CircuitPresenterContract`, `SingleFlightContract`, `StaleQuoteContract`, `SessionLogoutContract`) with a 3-part `pristine` / `fault` / `witness` verdict and typed `TlcTraceState` counterexamples, or validating Kotlin reducer traces against a `.tla` spec. |
 
@@ -23,9 +23,13 @@ Describe every passing check as **checked at bounds**. Name the property, the de
    - Use `enabledWhen = { env, state -> ... }` on reply/follow-up actions so unreachable orderings are skipped (e.g. replying only after `call.invocations > 0`).
    - Use `.action("Tap", repeat = 2) { ... }` for double-taps/retries.
    - Use `.advanceTime("Expire", 30.seconds)` for deterministic `delay()` / `withTimeout()` interleavings (whole-millisecond precision; incompatible with `fingerprint`).
+   - Use `.setup { env -> ... }` for suspending initialization (e.g. seeding a repository) on the checker's stepped dispatcher without `runBlocking`.
+   - Use `.formatState { ... }` to format `Env` or large presenter `State` concisely in counterexamples (default truncates at 500 chars).
+   - Use `.continueOnViolation(maxViolations)` when you want the shortest failure per distinct violated property in `Violated.allFailures` instead of stopping at the first violation.
    - For `CircuitModelChecker`:
-     - Use `.recreateScreen { ... }` to simulate configuration changes (`rememberRetained` survives while plain `remember` resets and `LaunchedEffect` restarts).
-     - Use `.provideLocals { listOf(LocalLifecycleOwner provides it.owner) }` for presenters using `LifecycleStartEffect` or custom `CompositionLocal`s.
+     - Use `.recreateScreen { env, state -> ... }` (or `{ env -> ... }`) to simulate configuration changes (`rememberRetained` and `rememberSaveable` survive while plain `remember` resets and `LaunchedEffect` restarts).
+     - Use `.processDeath { env, state -> ... }` to simulate Android process death (`rememberSaveable` survives while `rememberRetained` and plain `remember` reset).
+     - Use `.provideLocals { listOf(LocalLifecycleOwner provides it.owner) }` for presenters using `LifecycleStartEffect` or custom `CompositionLocal`s (do not override managed `LocalRetainedStateRegistry` or `LocalSaveableStateRegistry`).
      - Use `CircuitModelChecker.forPresenterWithDispatcher(::Env, ::presenter)` when a presenter injects an IO `CoroutineDispatcher` or external `CoroutineScope` that should run on the checker's virtual clock.
      - Use `.leaveScreen { it.leftScreen = true }` to test permanent disposal and post-leave stale callbacks.
 2. **Prevent vacuous passes:** declare `.cover("reached confirmation") { env, state -> ... }` and `.requireAllActionsFired()` (both return `ExplorationResult.Uncovered` if unreached/unfired; `Passed.actionCounts` reports per-action counts), and assert per-ordering outcomes in `.eventually(...)`. Use `.failOnPendingTimers()` (and `.failOnPendingActions()` on `SuspendModelChecker`) to catch forgotten `advanceTime` steps, leaked timers, or stranded driver jobs.
