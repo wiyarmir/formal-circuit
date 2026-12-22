@@ -134,6 +134,8 @@ public final class es/wiyarmir/circuit/CoreModelChecker$Builder {
 	public fun <init> (Ljava/lang/Object;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function3;)V
 	public final fun always (Ljava/lang/String;Lkotlin/jvm/functions/Function1;)Les/wiyarmir/circuit/CoreModelChecker$Builder;
 	public final fun build ()Les/wiyarmir/circuit/CoreModelChecker;
+	public final fun deadlockFree (Lkotlin/jvm/functions/Function1;)Les/wiyarmir/circuit/CoreModelChecker$Builder;
+	public static synthetic fun deadlockFree$default (Les/wiyarmir/circuit/CoreModelChecker$Builder;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Les/wiyarmir/circuit/CoreModelChecker$Builder;
 	public final fun fair (Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function3;)Les/wiyarmir/circuit/CoreModelChecker$Builder;
 	public final fun leadsTo (Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;)Les/wiyarmir/circuit/CoreModelChecker$Builder;
 	public final fun maxStates (I)Les/wiyarmir/circuit/CoreModelChecker$Builder;

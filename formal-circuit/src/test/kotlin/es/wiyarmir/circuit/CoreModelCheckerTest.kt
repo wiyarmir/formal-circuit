@@ -252,4 +252,55 @@ class CoreModelCheckerTest {
     assertEquals(3, result.statesExplored)
     assertTrue(rejectedInputs.isNotEmpty())
   }
+
+  @Test
+  fun `deadlockFree catches stuck states and respects allowTerminal`() {
+    val stuck = CoreModelChecker.forEither(
+      initial = 0,
+      inputs = { listOf(1) },
+      reduce = { s, d ->
+        if (s >= 2) Either.Left("stuck") else Either.Right(Transition<Int, Unit>(s + d))
+      },
+    )
+      .deadlockFree()
+      .build()
+      .check()
+    val violated = assertIs<CoreCheckResult.Violated<Int, Int, Unit, String>>(stuck)
+    assertEquals("deadlock-free", violated.property)
+    assertEquals(2, violated.state)
+    assertEquals(listOf(1, 1), violated.trace)
+
+    CoreModelChecker.forEither(
+      initial = 0,
+      inputs = { listOf(1) },
+      reduce = { s, d ->
+        if (s >= 2) Either.Left("done") else Either.Right(Transition<Int, Unit>(s + d))
+      },
+    )
+      .deadlockFree(allowTerminal = { it == 2 })
+      .build()
+      .check()
+      .assertExhausted()
+
+    // Empty inputs list is also a deadlock, and an exception in allowTerminal returns Violated.
+    val emptyInputs = CoreModelChecker.forEither<Int, Int, Unit, String>(
+      initial = 0,
+      inputs = { emptyList() },
+      reduce = { s, _ -> Either.Right(Transition(s)) },
+    )
+      .deadlockFree()
+      .build()
+      .check()
+    assertEquals("deadlock-free", assertIs<CoreCheckResult.Violated<Int, Int, Unit, String>>(emptyInputs).property)
+
+    val throwingAllow = CoreModelChecker.forEither<Int, Int, Unit, String>(
+      initial = 0,
+      inputs = { emptyList() },
+      reduce = { s, _ -> Either.Right(Transition(s)) },
+    )
+      .deadlockFree(allowTerminal = { error("predicate boom") })
+      .build()
+      .check()
+    assertEquals("deadlock-free", assertIs<CoreCheckResult.Violated<Int, Int, Unit, String>>(throwingAllow).property)
+  }
 }

@@ -188,6 +188,8 @@ public class CoreModelChecker<State, Input, Effect, Rejection> private construct
   private val edgeInvariants: List<Pair<String, (StepOutcome<State, Input, Effect, Rejection>) -> Unit>>,
   private val livenessSpecs: List<LeadsToSpec<State>>,
   private val fairness: List<WeakFairness<State, Input>>,
+  private val checkDeadlock: Boolean,
+  private val allowTerminal: (State) -> Boolean,
   private val maxStates: Int,
   private val maxTransitions: Int,
   private val timeout: Duration,
@@ -218,6 +220,8 @@ public class CoreModelChecker<State, Input, Effect, Rejection> private construct
     private val edgeInvariants = mutableListOf<Pair<String, (StepOutcome<State, Input, Effect, Rejection>) -> Unit>>()
     private val livenessSpecs = mutableListOf<LeadsToSpec<State>>()
     private val fairness = mutableListOf<WeakFairness<State, Input>>()
+    private var checkDeadlock: Boolean = false
+    private var allowTerminal: (State) -> Boolean = { false }
     private var maxStates: Int = DEFAULT_MAX_STATES
     private var maxTransitions: Int = DEFAULT_MAX_TRANSITIONS
     private var timeout: Duration = DEFAULT_TIMEOUT
@@ -280,6 +284,18 @@ public class CoreModelChecker<State, Input, Effect, Rejection> private construct
       livenessSpecs += LeadsToSpec(name, trigger, goal)
     }
 
+    /**
+     * Fails with [CoreCheckResult.Violated] (`property = "deadlock-free"`) if any reachable state
+     * not matching [allowTerminal] has zero accepted transitions (`inputs(state)` is empty or every
+     * input is rejected via `Either.Left`).
+     */
+    public fun deadlockFree(
+      allowTerminal: (State) -> Boolean = { false },
+    ): Builder<State, Input, Effect, Rejection> = apply {
+      checkDeadlock = true
+      this.allowTerminal = allowTerminal
+    }
+
     /** Sets the maximum number of distinct states before returning [CoreCheckResult.Inconclusive]. */
     public fun maxStates(limit: Int): Builder<State, Input, Effect, Rejection> = apply {
       require(limit > 0) { "maxStates must be positive" }
@@ -307,6 +323,8 @@ public class CoreModelChecker<State, Input, Effect, Rejection> private construct
       edgeInvariants = edgeInvariants.toList(),
       livenessSpecs = livenessSpecs.toList(),
       fairness = fairness.toList(),
+      checkDeadlock = checkDeadlock,
+      allowTerminal = allowTerminal,
       maxStates = maxStates,
       maxTransitions = maxTransitions,
       timeout = timeout,
@@ -384,6 +402,7 @@ public class CoreModelChecker<State, Input, Effect, Rejection> private construct
         )
       }
 
+      var acceptedCount = 0
       for (input in enabled) {
         if (transitions >= maxTransitions) {
           return CoreCheckResult.Inconclusive("maxTransitions ($maxTransitions) exceeded", visited.size, transitions, elapsedMs())
@@ -403,6 +422,7 @@ public class CoreModelChecker<State, Input, Effect, Rejection> private construct
             durationMs = elapsedMs(),
           )
         }
+        if (outcome is Either.Right) acceptedCount++
         val step = StepOutcome(current, input, outcome)
         for ((name, check) in edgeInvariants) {
           try {
@@ -430,6 +450,35 @@ public class CoreModelChecker<State, Input, Effect, Rejection> private construct
           visited[next] = current to input
           checkState(next, step)?.let { return it }
           queue.addLast(next)
+        }
+      }
+      if (checkDeadlock && acceptedCount == 0) {
+        val allowed = try {
+          allowTerminal(current)
+        } catch (t: Throwable) {
+          return CoreCheckResult.Violated(
+            trace = reconstructTrace(current),
+            property = "deadlock-free",
+            state = current,
+            lastStep = null,
+            cause = t,
+            statesExplored = visited.size,
+            transitionsExplored = transitions,
+            durationMs = elapsedMs(),
+          )
+        }
+        if (!allowed) {
+          val cause = AssertionError("deadlock: no enabled input accepted from state $current")
+          return CoreCheckResult.Violated(
+            trace = reconstructTrace(current),
+            property = "deadlock-free",
+            state = current,
+            lastStep = null,
+            cause = cause,
+            statesExplored = visited.size,
+            transitionsExplored = transitions,
+            durationMs = elapsedMs(),
+          )
         }
       }
     }
