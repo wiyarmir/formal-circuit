@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import com.slack.circuit.retained.rememberRetained
 import com.slack.circuit.runtime.CircuitUiState
@@ -174,5 +175,141 @@ class RetainedRecreationTest {
       .build()
       .check()
       .assertPassed()
+  }
+
+  private data class LifecycleState(
+    val saved: String,
+    val retained: Int,
+    val plain: Int,
+    val setSaved: (String) -> Unit,
+    val bumpAll: () -> Unit,
+  ) : CircuitUiState
+
+  @Test
+  fun `recreateScreen keeps both rememberSaveable and rememberRetained while processDeath keeps only rememberSaveable`() {
+    class Env {
+      var edited = false
+      var recreated = false
+      var killed = false
+      var stateAtRecreate: LifecycleState? = null
+      var stateAtProcessDeath: LifecycleState? = null
+    }
+
+    CircuitModelChecker.forPresenter(::Env) {
+      object : Presenter<LifecycleState> {
+        @Composable
+        override fun present(): LifecycleState {
+          var saved by rememberSaveable { mutableStateOf("init") }
+          var retained by rememberRetained { mutableIntStateOf(0) }
+          var plain by remember { mutableIntStateOf(0) }
+          return LifecycleState(
+            saved = saved,
+            retained = retained,
+            plain = plain,
+            setSaved = { saved = it },
+            bumpAll = {
+              retained++
+              plain++
+            },
+          )
+        }
+      }
+    }
+      .action("edit", enabledWhen = { env, _ -> !env.edited }) { env, state ->
+        env.edited = true
+        state.setSaved("typed")
+        state.bumpAll()
+      }
+      .recreateScreen(
+        label = "rotate",
+        enabledWhen = { env, _ -> env.edited && !env.recreated && !env.killed },
+        onRecreate = { env, state ->
+          env.recreated = true
+          env.stateAtRecreate = state
+        },
+      )
+      .processDeath(
+        label = "kill",
+        enabledWhen = { env, _ -> env.edited && !env.killed },
+        onProcessDeath = { env, state ->
+          env.killed = true
+          env.stateAtProcessDeath = state
+        },
+      )
+      .invariant("rememberSaveable survives both recreateScreen and processDeath") { env, s ->
+        if (env.edited) assertEquals("typed", s.saved)
+      }
+      .invariant("rememberRetained survives recreateScreen but resets on processDeath") { env, s ->
+        if (env.recreated && !env.killed) {
+          assertEquals(1, s.retained)
+          assertEquals(0, s.plain)
+          assertEquals("typed", env.stateAtRecreate?.saved)
+          assertEquals(1, env.stateAtRecreate?.plain)
+        }
+        if (env.killed) {
+          assertEquals(0, s.retained)
+          assertEquals(0, s.plain)
+          assertEquals("typed", env.stateAtProcessDeath?.saved)
+        }
+      }
+      .cover("rotated then process-killed") { env, s ->
+        env.recreated && env.killed && s.saved == "typed" && s.retained == 0
+      }
+      .build()
+      .check()
+      .assertPassed()
+  }
+
+  @Test
+  fun `processDeath after leaveScreen is ignored`() {
+    class Env {
+      var mounts = 0
+      var left = false
+      var mountsAfterLeave = 0
+    }
+
+    CircuitModelChecker.forPresenter(::Env) { env ->
+      object : Presenter<SubmitState> {
+        @Composable
+        override fun present(): SubmitState {
+          LaunchedEffect(Unit) {
+            env.mounts++
+            if (env.left) env.mountsAfterLeave++
+          }
+          return SubmitState(false) {}
+        }
+      }
+    }
+      .leaveScreen { it.left = true }
+      .processDeath()
+      .requireAllActionsFired()
+      .invariant("never remounts after permanently leaving") { env, _ ->
+        assertEquals(0, env.mountsAfterLeave)
+      }
+      .cover("remounted when ProcessDeath ran before LeaveScreen") { env, _ -> env.mounts == 2 }
+      .build()
+      .check()
+      .assertPassed()
+  }
+
+  @Test
+  fun `provideLocals rejects overriding managed retained or saveable state registries`() {
+    val result = CircuitModelChecker.forPresenter({ Unit }) {
+      object : Presenter<SubmitState> {
+        @Composable
+        override fun present(): SubmitState = SubmitState(false) {}
+      }
+    }
+      .provideLocals {
+        listOf(
+          androidx.compose.runtime.saveable.LocalSaveableStateRegistry provides
+            androidx.compose.runtime.saveable.SaveableStateRegistry(null) { true },
+        )
+      }
+      .build()
+      .check()
+
+    assertIs<ExplorationResult.Violated<SubmitState>>(result)
+    assertIs<IllegalArgumentException>(result.failure.cause)
   }
 }
