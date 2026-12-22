@@ -39,6 +39,7 @@ dependencies {
   api(libs.arrow.core)
   api(libs.coroutines.core)
   implementation(libs.circuit.retained)
+  implementation(libs.compose.runtime.saveable)
   implementation(libs.molecule.runtime)
 
   detektPlugins(libs.detekt.ktlint)

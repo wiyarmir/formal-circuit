@@ -2,6 +2,8 @@ package es.wiyarmir.circuit
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ProvidedValue
+import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
+import androidx.compose.runtime.saveable.SaveableStateRegistry
 import app.cash.molecule.RecompositionMode
 import app.cash.molecule.launchMolecule
 import arrow.core.Either
@@ -40,6 +42,7 @@ public class Action<Env, S : CircuitUiState> internal constructor(
   internal val enabledWhen: (env: Env, state: S) -> Boolean = { _, _ -> true },
   internal val leavesScreen: Boolean = false,
   internal val recreatesScreen: Boolean = false,
+  internal val simulatesProcessDeath: Boolean = false,
   internal val advanceTimeMs: Long? = null,
 ) {
   /** Creates a user-declared action with [label] and [run]. */
@@ -52,6 +55,7 @@ public class Action<Env, S : CircuitUiState> internal constructor(
     enabledWhen = { _, _ -> true },
     leavesScreen = false,
     recreatesScreen = false,
+    simulatesProcessDeath = false,
     advanceTimeMs = null,
   )
 }
@@ -347,12 +351,15 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
     }
 
     /**
-     * Adds an action that simulates a configuration change / screen recreation: saves all
-     * `rememberRetained` state in the active [RetainedStateRegistry], cancels the current presenter
-     * composition (resetting plain `remember` state and cancelling `LaunchedEffect` /
-     * `rememberCoroutineScope`), runs [onRecreate], and mounts a fresh presenter composition backed
-     * by the same [RetainedStateRegistry]. Has no effect if [leaveScreen] has already permanently
-     * left the screen.
+     * Adds an action that simulates a configuration change / screen recreation: saves both
+     * `rememberRetained` state in the active [RetainedStateRegistry] and `rememberSaveable` state
+     * in the active [SaveableStateRegistry], cancels the current presenter composition (resetting
+     * plain `remember` state and cancelling `LaunchedEffect` / `rememberCoroutineScope`), runs
+     * [onRecreate], and mounts a fresh presenter composition backed by the restored registries.
+     * Has no effect if [leaveScreen] has already permanently left the screen.
+     *
+     * Note: on the JVM, [SaveableStateRegistry] accepts all values (`canBeSaved = { true }`)
+     * without Android `Bundle`/`Parcelable` serialization checks.
      */
     public fun recreateScreen(
       label: String = "RecreateScreen",
@@ -365,6 +372,45 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
         run = { env, _ -> onRecreate(env) },
         enabledWhen = enabledWhen,
         recreatesScreen = true,
+      )
+    }
+
+    /**
+     * Overload of [recreateScreen] whose [onRecreate] callback also receives the latest emitted
+     * [CircuitUiState] before recreation.
+     */
+    public fun recreateScreen(
+      label: String = "RecreateScreen",
+      enabledWhen: (env: Env, state: S) -> Boolean = { _, _ -> true },
+      onRecreate: suspend (env: Env, state: S) -> Unit,
+    ): Builder<Env, S> = apply {
+      require(actions.none { it.label == label }) { "duplicate action label $label" }
+      actions += Action(
+        label = label,
+        run = onRecreate,
+        enabledWhen = enabledWhen,
+        recreatesScreen = true,
+      )
+    }
+
+    /**
+     * Adds an action that simulates Android process death and restoration: saves `rememberSaveable`
+     * state via the active [SaveableStateRegistry], drops all `rememberRetained` state (creating a
+     * fresh empty [RetainedStateRegistry]), cancels the current presenter composition, runs
+     * [onProcessDeath], and mounts a fresh presenter composition with the restored saved state.
+     * Has no effect if [leaveScreen] has already permanently left the screen.
+     */
+    public fun processDeath(
+      label: String = "ProcessDeath",
+      enabledWhen: (env: Env, state: S) -> Boolean = { _, _ -> true },
+      onProcessDeath: suspend (env: Env, state: S) -> Unit = { _, _ -> },
+    ): Builder<Env, S> = apply {
+      require(actions.none { it.label == label }) { "duplicate action label $label" }
+      actions += Action(
+        label = label,
+        run = onProcessDeath,
+        enabledWhen = enabledWhen,
+        simulatesProcessDeath = true,
       )
     }
 
@@ -565,6 +611,7 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
     var retaining = false
     var leftScreen = false
     var retainedRegistry = RetainedStateRegistry(CanRetainChecker { retaining })
+    var saveableRegistry = SaveableStateRegistry(restoredValues = null, canBeSaved = { true })
     try {
       val e = env(dispatcher)
 
@@ -608,11 +655,23 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
       }
 
       val extraLocals = if (localProviders.isEmpty()) emptyList() else localProviders.flatMap { it(e) }
+      require(
+        extraLocals.none {
+          it.compositionLocal === LocalRetainedStateRegistry || it.compositionLocal === LocalSaveableStateRegistry
+        },
+      ) {
+        "LocalRetainedStateRegistry and LocalSaveableStateRegistry are managed by CircuitModelChecker " +
+          "and cannot be overridden via provideLocals"
+      }
 
       fun mountPresenter() {
         val p = presenter(e)
-        val provided = Array<ProvidedValue<*>>(1 + extraLocals.size) { idx ->
-          if (idx == 0) LocalRetainedStateRegistry provides retainedRegistry else extraLocals[idx - 1]
+        val provided = Array<ProvidedValue<*>>(2 + extraLocals.size) { idx ->
+          when (idx) {
+            0 -> LocalRetainedStateRegistry provides retainedRegistry
+            1 -> LocalSaveableStateRegistry provides saveableRegistry
+            else -> extraLocals[idx - 2]
+          }
         }
         scope.launchMolecule(RecompositionMode.Immediate, emitter = {}) {
           CompositionLocalProvider(*provided) {
@@ -643,18 +702,40 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
             if (!leftScreen) {
               lastStepExecuted = true
               retaining = true
-              val saved = retainedRegistry.saveAll()
+              val savedRetained = retainedRegistry.saveAll()
+              val savedSaveable = saveableRegistry.performSave()
               screen.cancel()
               settle(dispatcher) { violation != null }
               violation?.let { throw it }
               retaining = false
               runAction(step, e, state)
-              retainedRegistry = RetainedStateRegistry(CanRetainChecker { retaining }, values = saved)
+              retainedRegistry = RetainedStateRegistry(CanRetainChecker { retaining }, values = savedRetained)
+              saveableRegistry = SaveableStateRegistry(restoredValues = savedSaveable, canBeSaved = { true })
               screen = Job()
               scope = CoroutineScope(dispatcher + screen + exceptionHandler)
               mountPresenter()
               settleAndCheck(record = false)
               retainedRegistry.forgetUnclaimedValues()
+            } else {
+              lastStepExecuted = false
+            }
+          }
+
+          step.simulatesProcessDeath -> {
+            if (!leftScreen) {
+              lastStepExecuted = true
+              retaining = false
+              val savedSaveable = saveableRegistry.performSave()
+              screen.cancel()
+              settle(dispatcher) { violation != null }
+              violation?.let { throw it }
+              runAction(step, e, state)
+              retainedRegistry = RetainedStateRegistry(CanRetainChecker { retaining })
+              saveableRegistry = SaveableStateRegistry(restoredValues = savedSaveable, canBeSaved = { true })
+              screen = Job()
+              scope = CoroutineScope(dispatcher + screen + exceptionHandler)
+              mountPresenter()
+              settleAndCheck(record = false)
             } else {
               lastStepExecuted = false
             }
