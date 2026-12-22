@@ -12,9 +12,15 @@ on:
         required: false
         default: false
         type: boolean
+      next_snapshot:
+        description: 'Next -SNAPSHOT version for gradle.properties (optional; defaults to next minor, e.g. 0.5.0 -> 0.6.0-SNAPSHOT)'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: write
+  pull-requests: write
 
 jobs:
   release:
@@ -73,3 +79,39 @@ jobs:
             --target "$GITHUB_SHA" \
             --title "v$RELEASE_VERSION" \
             --generate-notes
+
+      - name: Open PR bumping gradle.properties to next -SNAPSHOT
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEXT_SNAPSHOT_INPUT: ${{ inputs.next_snapshot }}
+        run: |
+          if [[ -n "$NEXT_SNAPSHOT_INPUT" ]]; then
+            NEXT_VERSION="$NEXT_SNAPSHOT_INPUT"
+          else
+            BASE="${RELEASE_VERSION%%[-+]*}"
+            IFS='.' read -r MAJOR MINOR _ <<< "$BASE"
+            NEXT_VERSION="${MAJOR}.$((MINOR + 1)).0-SNAPSHOT"
+          fi
+          if [[ "$NEXT_VERSION" != *-SNAPSHOT ]]; then
+            echo "next_snapshot must end with -SNAPSHOT, got: $NEXT_VERSION"
+            exit 1
+          fi
+          CURRENT=$(grep '^VERSION_NAME=' gradle.properties | cut -d= -f2)
+          if [[ "$CURRENT" == "$NEXT_VERSION" ]]; then
+            echo "gradle.properties already at $NEXT_VERSION; skipping bump PR."
+            exit 0
+          fi
+          BRANCH="chore/bump-${NEXT_VERSION,,}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$BRANCH" origin/main
+          sed -i "s/^VERSION_NAME=.*/VERSION_NAME=${NEXT_VERSION}/" gradle.properties
+          git add gradle.properties
+          git commit -m "chore: bump version to ${NEXT_VERSION}"
+          git push -u origin "$BRANCH"
+          gh pr create \
+            --base main \
+            --head "$BRANCH" \
+            --title "chore: bump version to ${NEXT_VERSION}" \
+            --body "Automatic post-release bump after \`v${RELEASE_VERSION}\`."
