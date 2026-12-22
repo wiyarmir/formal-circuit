@@ -26,15 +26,23 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Verify snapshot version
+      - name: Check snapshot version
+        id: version
         run: |
           VERSION=$(grep '^VERSION_NAME=' gradle.properties | cut -d= -f2)
           if [[ "$VERSION" != *-SNAPSHOT ]]; then
-            echo "Expected -SNAPSHOT version in gradle.properties, got: $VERSION"
-            exit 1
+            if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+              echo "Expected -SNAPSHOT version in gradle.properties, got: $VERSION"
+              exit 1
+            fi
+            echo "Non-SNAPSHOT version ($VERSION) on push to main; skipping snapshot publish."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Check & Publish Snapshot to Maven Central
+        if: steps.version.outputs.publish == 'true'
         env:
           ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
           ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
