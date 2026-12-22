@@ -273,4 +273,18 @@ class VirtualTimeTest {
         .build()
     }
   }
+
+  @Test
+  fun `virtual timer deadline overflow fails instead of silently dropping the timer`() {
+    val overflow = SuspendModelChecker.forCode { mutableListOf<String>() }
+      .advanceTime("jump 1", 3_000_000_000_000_000_000L.milliseconds)
+      .advanceTime("jump 2", 3_000_000_000_000_000_000L.milliseconds)
+      .advanceTime("jump 3", 3_000_000_000_000_000_000L.milliseconds)
+      .action("schedule overflowing delay") {
+        delay(300_000_000_000_000_000L.milliseconds)
+      }
+      .build()
+      .check()
+    assertEquals("virtual clock", assertIs<ExplorationResult.Violated<MutableList<String>>>(overflow).failure.property)
+  }
 }

@@ -62,25 +62,31 @@ public sealed interface ContractVerdictFailure {
  * Evaluates a 3-part contract verdict (`pristine` + `fault` + `witness`) in Arrow [Either] form.
  *
  * - [pristine] must be [TlcResult.Passed].
- * - [fault] must be a non-deadlock [TlcResult.SafetyViolated] or [TlcResult.LivenessViolated]
- *   (matching [expectedFaultProperty] when supplied).
- * - [witness] must be a non-deadlock [TlcResult.SafetyViolated] (matching [expectedWitnessInvariant]
- *   when supplied), proving the target state is reachable rather than deadlocked.
+ * - [fault] must be a non-deadlock [TlcResult.SafetyViolated] matching [expectedFaultProperty], or a
+ *   [TlcResult.LivenessViolated] when [expectFaultLiveness] is `true`.
+ * - [witness] must be a non-deadlock [TlcResult.SafetyViolated] matching [expectedWitnessInvariant],
+ *   proving the target state is reachable rather than deadlocked.
  */
 public fun evaluateContractVerdict(
   pristine: TlcResult,
   fault: TlcResult,
   witness: TlcResult,
   expectedFaultProperty: String? = null,
-  expectedWitnessInvariant: String? = null,
+  expectedWitnessInvariant: String,
+  expectFaultLiveness: Boolean = false,
 ): Either<ContractVerdictFailure, VerifiedContract> = either {
+  require((expectedFaultProperty != null) xor expectFaultLiveness) {
+    "Specify either expectedFaultProperty or expectFaultLiveness=true, not both or neither"
+  }
+  require(expectedWitnessInvariant.isNotBlank()) { "expectedWitnessInvariant must not be blank" }
   val passed = pristine.toEither().mapLeft { ContractVerdictFailure.PristineFailed(it) }.bind()
   val faultCaught = when (fault) {
     is TlcResult.SafetyViolated ->
-      fault.violatedProperty != "Deadlock" &&
-        (expectedFaultProperty == null || fault.violatedProperty == expectedFaultProperty)
+      !expectFaultLiveness &&
+        fault.violatedProperty != "Deadlock" &&
+        fault.violatedProperty == expectedFaultProperty
 
-    is TlcResult.LivenessViolated -> expectedFaultProperty == null
+    is TlcResult.LivenessViolated -> expectFaultLiveness
 
     is TlcResult.Passed, is TlcResult.Error -> false
   }
@@ -88,7 +94,7 @@ public fun evaluateContractVerdict(
 
   val witnessReached = witness is TlcResult.SafetyViolated &&
     witness.violatedProperty != "Deadlock" &&
-    (expectedWitnessInvariant == null || witness.violatedProperty == expectedWitnessInvariant)
+    witness.violatedProperty == expectedWitnessInvariant
   ensure(witnessReached) { ContractVerdictFailure.WitnessUnreachable(witness) }
 
   VerifiedContract(passed, fault, witness)
@@ -106,11 +112,19 @@ public fun TlcRunner.verifyContract(
   witnessCfg: Path,
   checkDeadlock: Boolean = true,
   expectedFaultProperty: String? = null,
-  expectedWitnessInvariant: String? = null,
-): Either<ContractVerdictFailure, VerifiedContract> = evaluateContractVerdict(
-  pristine = check(pristineSpec, pristineCfg, checkDeadlock = checkDeadlock),
-  fault = check(faultSpec, faultCfg, checkDeadlock = checkDeadlock),
-  witness = check(witnessSpec, witnessCfg, checkDeadlock = checkDeadlock),
-  expectedFaultProperty = expectedFaultProperty,
-  expectedWitnessInvariant = expectedWitnessInvariant,
-)
+  expectedWitnessInvariant: String,
+  expectFaultLiveness: Boolean = false,
+): Either<ContractVerdictFailure, VerifiedContract> {
+  require((expectedFaultProperty != null) xor expectFaultLiveness) {
+    "Specify either expectedFaultProperty or expectFaultLiveness=true, not both or neither"
+  }
+  require(expectedWitnessInvariant.isNotBlank()) { "expectedWitnessInvariant must not be blank" }
+  return evaluateContractVerdict(
+    pristine = check(pristineSpec, pristineCfg, checkDeadlock = checkDeadlock),
+    fault = check(faultSpec, faultCfg, checkDeadlock = checkDeadlock),
+    witness = check(witnessSpec, witnessCfg, checkDeadlock = checkDeadlock),
+    expectedFaultProperty = expectedFaultProperty,
+    expectedWitnessInvariant = expectedWitnessInvariant,
+    expectFaultLiveness = expectFaultLiveness,
+  )
+}

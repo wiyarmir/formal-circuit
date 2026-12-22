@@ -11,6 +11,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `List<TlaValue.Record>.dedupStuttering()` in `:formal-circuit-tla` for collapsing consecutive identical observations when bridging Level A `recordTrace` outputs into non-stuttering TLA+ specs.
 - `CoreModelChecker.Builder.deadlockFree(allowTerminal)` to catch reachable states with zero accepted transitions (`property = "deadlock-free"`).
 
+### Fixed
+- `evaluateContractVerdict` and `TlcRunner.verifyContract` now require explicit `expectedWitnessInvariant` and either `expectedFaultProperty` or `expectFaultLiveness = true` so unrelated invariant failures cannot falsely pass a contract verdict.
+- `StepDispatcher` now reports virtual-timer deadline overflow (`nowMs + delayMs > Long.MAX_VALUE`) as a `PropertyViolation("virtual clock")` instead of silently dropping the timer.
+- `CoreModelChecker` liveness counterexample construction now handles nullable states where `null` disables weak fairness without crashing.
+- `CoreModelChecker.replay()` now enforces `deadlockFree()` at the final state so initial-state deadlocks reproduce under replay.
+
 ## [0.3.0] - 2026-12-21
 
 ### Added

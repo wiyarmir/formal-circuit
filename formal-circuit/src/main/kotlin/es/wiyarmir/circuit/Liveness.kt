@@ -226,8 +226,9 @@ private fun <State, Input> buildFairCycle(
   val cycle = mutableListOf<Input>()
   var cursor = start
   for (f in fairness) {
-    val disabledState = scc.firstOrNull { !isActuallyEnabled(f, it) }
-    if (disabledState != null) {
+    val disabledIdx = scc.indexOfFirst { !isActuallyEnabled(f, it) }
+    if (disabledIdx >= 0) {
+      val disabledState = scc[disabledIdx]
       cycle += shortestPath(cursor, disabledState)
       cursor = disabledState
     } else {

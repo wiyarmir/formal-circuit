@@ -728,7 +728,12 @@ internal class StepDispatcher : CoroutineDispatcher(), Delay {
   }
 
   override fun scheduleResumeAfterDelay(timeMillis: Long, continuation: CancellableContinuation<Unit>) {
-    val deadline = computeDeadlineOrNull(timeMillis) ?: return
+    if (timeMillis == Long.MAX_VALUE) return
+    val deadline = computeDeadlineOrNull(timeMillis)
+      ?: throw PropertyViolation(
+        "virtual clock",
+        IllegalStateException("virtual timer deadline overflow scheduling ${timeMillis}ms from ${nowMs}ms"),
+      )
     val timer = ScheduledTimer(deadline, nextSeq++) {
       if (continuation.isActive) {
         with(continuation) { resumeUndispatched(Unit) }
@@ -739,7 +744,12 @@ internal class StepDispatcher : CoroutineDispatcher(), Delay {
   }
 
   override fun invokeOnTimeout(timeMillis: Long, block: Runnable, context: CoroutineContext): DisposableHandle {
-    val deadline = computeDeadlineOrNull(timeMillis) ?: return DisposableHandle {}
+    if (timeMillis == Long.MAX_VALUE) return DisposableHandle {}
+    val deadline = computeDeadlineOrNull(timeMillis)
+      ?: throw PropertyViolation(
+        "virtual clock",
+        IllegalStateException("virtual timer deadline overflow scheduling ${timeMillis}ms from ${nowMs}ms"),
+      )
     val timer = ScheduledTimer(deadline, nextSeq++) { block.run() }
     timers.add(timer)
     return DisposableHandle { timer.cancelled = true }
