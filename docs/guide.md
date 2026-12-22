@@ -13,7 +13,7 @@ Neither level proves unrestricted correctness for all inputs. Each tells you exa
 
 ```kotlin
 dependencies {
-  testImplementation("es.wiyarmir.circuit:formal-circuit:0.3.0")
+  testImplementation("es.wiyarmir.circuit:formal-circuit:0.4.0")
 }
 ```
 

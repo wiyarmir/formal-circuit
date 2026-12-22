@@ -334,4 +334,85 @@ class CheckerBehaviourTest {
         .build()
     }
   }
+
+  @Test
+  fun `setup runs suspending initialization before mount and initial invariants`() {
+    class SeededEnv {
+      var seeded = 0
+      suspend fun seed() {
+        kotlinx.coroutines.yield()
+        seeded = 42
+      }
+    }
+
+    val circuitPassed = CircuitModelChecker.forPresenter(::SeededEnv) { env ->
+      object : Presenter<Count> {
+        @Composable
+        override fun present(): Count = Count(env.seeded) {}
+      }
+    }
+      .setup { it.seed() }
+      .invariant("mounted with seeded state") { _, s -> assertEquals(42, s.n) }
+      .build()
+      .check()
+      .assertPassed()
+    assertTrue(circuitPassed.statesSeen > 0)
+
+    val suspendPassed = SuspendModelChecker.forCode { SeededEnv() }
+      .setup { it.seed() }
+      .action("Bump") { it.seeded++ }
+      .invariant("seeded before first invariant") { assertTrue(it.seeded >= 42) }
+      .build()
+      .check()
+      .assertPassed()
+    assertTrue(suspendPassed.statesSeen > 0)
+  }
+
+  @Test
+  fun `formatState customizes counterexample state and default truncates long states`() {
+    class OpaqueEnv(var x: Int = 0)
+    val violatedSuspend = SuspendModelChecker.forCode { OpaqueEnv() }
+      .action("Fail") { it.x = 7 }
+      .formatState { "OpaqueEnv(x=${it.x})" }
+      .invariant("x < 5") { assertTrue(it.x < 5) }
+      .build()
+      .check()
+    val suspendFailure = assertIs<ExplorationResult.Violated<OpaqueEnv>>(violatedSuspend)
+    assertTrue(suspendFailure.statesSeen > 0)
+    assertTrue(suspendFailure.failure.toString().contains("last state: OpaqueEnv(x=7)"))
+
+    data class HugeState(val blob: String) : CircuitUiState
+    val violatedHuge = CircuitModelChecker.forPresenter({ Unit }) {
+      object : Presenter<HugeState> {
+        @Composable
+        override fun present(): HugeState = HugeState("x".repeat(800))
+      }
+    }
+      .invariant("boom") { _, _ -> assertTrue(false) }
+      .build()
+      .check()
+    val hugeFailure = assertIs<ExplorationResult.Violated<HugeState>>(violatedHuge)
+    assertTrue(hugeFailure.failure.toString().contains("truncated; use formatState(...) to customize"))
+  }
+
+  @Test
+  fun `continueOnViolation collects shortest failure per distinct violated property`() {
+    class MultiEnv {
+      var a = false
+      var b = false
+    }
+    val res = SuspendModelChecker.forCode { MultiEnv() }
+      .action("BreakA") { it.a = true }
+      .action("BreakB") { it.b = true }
+      .invariant("no A") { assertTrue(!it.a) }
+      .invariant("no B") { assertTrue(!it.b) }
+      .continueOnViolation()
+      .build()
+      .check()
+    val violated = assertIs<ExplorationResult.Violated<MultiEnv>>(res)
+    assertEquals(listOf("no A", "no B"), violated.allFailures.map { it.property })
+    assertEquals(listOf("BreakA"), violated.allFailures[0].trace)
+    assertEquals(listOf("BreakB"), violated.allFailures[1].trace)
+    assertTrue(violated.toString().contains("[1/2]") && violated.toString().contains("[2/2]"))
+  }
 }

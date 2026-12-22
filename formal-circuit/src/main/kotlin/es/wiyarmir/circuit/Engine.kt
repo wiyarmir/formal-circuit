@@ -26,6 +26,7 @@ internal fun <S> exploreBreadthFirst(
   n: Int,
   deduplicate: Boolean = false,
   maxRuns: Int? = null,
+  maxViolations: Int = 1,
   actionLabels: List<String> = emptyList(),
   requireAllActionsFired: Boolean = false,
   missingCoverage: () -> List<String> = { emptyList() },
@@ -33,18 +34,24 @@ internal fun <S> exploreBreadthFirst(
 ): ExplorationResult<S> {
   if (deduplicate) require(n <= MAX_BITMASK_ACTIONS) { "fingerprinting supports at most $MAX_BITMASK_ACTIONS actions" }
   if (maxRuns != null) require(maxRuns > 0) { "maxRuns must be positive" }
+  require(maxViolations > 0) { "maxViolations must be positive" }
   val start = System.nanoTime()
   var runs = 0
   var complete = 0
   var states = 0
   var pruned = 0
   val firedByIndex = IntArray(n)
+  val failuresByProperty = LinkedHashMap<String, Failure<S>>()
   var frontier = listOf(emptyList<Int>())
   while (frontier.isNotEmpty()) {
     val next = mutableListOf<List<Int>>()
     val seen = if (deduplicate) HashSet<Pair<Long, Any?>>() else null
     for (prefix in frontier) {
       if (maxRuns != null && runs >= maxRuns) {
+        if (failuresByProperty.isNotEmpty()) {
+          val all = failuresByProperty.values.toList()
+          return ExplorationResult.Violated(all.first(), runs, complete, states, elapsed(start), pruned, all)
+        }
         return ExplorationResult.Truncated(runs, complete, states, elapsed(start), pruned)
       }
       val outcome = run(prefix)
@@ -52,7 +59,12 @@ internal fun <S> exploreBreadthFirst(
       runs++
       states += outcome.statesSeen
       if (outcome.failure != null) {
-        return ExplorationResult.Violated(outcome.failure, runs, complete, states, elapsed(start), pruned)
+        failuresByProperty.putIfAbsent(outcome.failure.property, outcome.failure)
+        if (failuresByProperty.size >= maxViolations) {
+          val all = failuresByProperty.values.toList()
+          return ExplorationResult.Violated(all.first(), runs, complete, states, elapsed(start), pruned, all)
+        }
+        continue
       }
       if (outcome.terminal || outcome.enabledNext.isEmpty()) {
         complete++
@@ -74,6 +86,10 @@ internal fun <S> exploreBreadthFirst(
       }
     }
     frontier = next
+  }
+  if (failuresByProperty.isNotEmpty()) {
+    val all = failuresByProperty.values.toList()
+    return ExplorationResult.Violated(all.first(), runs, complete, states, elapsed(start), pruned, all)
   }
   val actionCounts = LinkedHashMap<String, Int>()
   for (i in 0 until minOf(n, actionLabels.size)) {
