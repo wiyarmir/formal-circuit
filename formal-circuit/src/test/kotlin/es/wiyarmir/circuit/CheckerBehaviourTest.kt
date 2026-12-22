@@ -262,4 +262,40 @@ class CheckerBehaviourTest {
     assertEquals(listOf("received reply"), u.missingGoals)
     assertFailsWith<AssertionError> { uncovered.assertPassed() }
   }
+
+  @Test
+  fun `actionCounts and requireAllActionsFired catch dead enabledWhen guards`() {
+    val passed = SuspendModelChecker.forCode { mutableListOf<String>() }
+      .action("A", repeat = 2) { it += "A" }
+      .action("B") { it += "B" }
+      .requireAllActionsFired()
+      .build()
+      .check()
+      .assertPassed()
+    assertTrue((passed.actionCounts["A#1"] ?: 0) >= 1)
+    assertTrue((passed.actionCounts["A#2"] ?: 0) >= 1)
+    assertTrue((passed.actionCounts["B"] ?: 0) >= 1)
+
+    val dead = SuspendModelChecker.forCode { mutableListOf<String>() }
+      .action("Live") { it += "live" }
+      .action("Dead", enabledWhen = { false }) { it += "dead" }
+      .requireAllActionsFired()
+      .build()
+      .check()
+    val uncovered = assertIs<ExplorationResult.Uncovered<MutableList<String>>>(dead)
+    assertEquals(listOf("action never fired: Dead"), uncovered.missingGoals)
+
+    val deadCircuit = CircuitModelChecker.forPresenter({ mutableListOf<String>() }) {
+      object : Presenter<Count> {
+        @Composable
+        override fun present(): Count = Count(0)
+      }
+    }
+      .action("Dead", enabledWhen = { _, _ -> false }) { _, _ -> }
+      .requireAllActionsFired()
+      .build()
+      .check()
+    val uncoveredCircuit = assertIs<ExplorationResult.Uncovered<Count>>(deadCircuit)
+    assertEquals(listOf("action never fired: Dead"), uncoveredCircuit.missingGoals)
+  }
 }

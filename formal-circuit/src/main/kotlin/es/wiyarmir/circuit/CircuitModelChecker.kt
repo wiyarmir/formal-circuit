@@ -132,14 +132,27 @@ public sealed interface ExplorationResult<S> {
     )
   }
 
-  /** All explored orderings passed and every declared coverage goal was witnessed at least once. */
+  /**
+   * All explored orderings passed and every declared coverage goal was witnessed at least once.
+   *
+   * @property actionCounts Number of explored prefix steps where each declared action label fired
+   *   (aggregated across repeated slots with the same label).
+   */
   public class Passed<S>(
     override val runs: Int,
     override val completeOrderings: Int,
     override val statesSeen: Int,
     override val durationMs: Long,
     override val prunedBranches: Int = 0,
+    public val actionCounts: Map<String, Int> = emptyMap(),
   ) : ExplorationResult<S> {
+    public constructor(
+      runs: Int,
+      completeOrderings: Int,
+      statesSeen: Int,
+      durationMs: Long,
+      prunedBranches: Int = 0,
+    ) : this(runs, completeOrderings, statesSeen, durationMs, prunedBranches, emptyMap())
     override fun toString(): String =
       "Passed(runs=$runs, completeOrderings=$completeOrderings, statesSeen=$statesSeen, durationMs=$durationMs)"
   }
@@ -209,6 +222,7 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
   private val refinements: List<Refinement<Env, S, *>>,
   private val localProviders: List<(Env) -> List<ProvidedValue<*>>>,
   private val failOnPendingTimers: Boolean,
+  private val requireAllActionsFired: Boolean,
   private val timeout: Duration,
   private val fingerprint: ((Env, S?) -> Any?)?,
   private val maxRuns: Int?,
@@ -253,6 +267,7 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
     private val refinements = mutableListOf<Refinement<Env, S, *>>()
     private val localProviders = mutableListOf<(Env) -> List<ProvidedValue<*>>>()
     private var failOnPendingTimers = false
+    private var requireAllActionsFired = false
     private var timeout = 10.seconds
     private var fingerprint: ((Env, S?) -> Any?)? = null
     private var maxRuns: Int? = null
@@ -411,6 +426,14 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
       failOnPendingTimers = true
     }
 
+    /**
+     * Returns [ExplorationResult.Uncovered] if any declared action label never fired across all
+     * explored prefixes (catching dead `enabledWhen` guards).
+     */
+    public fun requireAllActionsFired(): Builder<Env, S> = apply {
+      requireAllActionsFired = true
+    }
+
     /** Sets the per-action timeout. Defaults to 10 seconds. */
     public fun timeout(duration: Duration): Builder<Env, S> = apply { timeout = duration }
 
@@ -444,6 +467,7 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
         refinements = refinements.toList(),
         localProviders = localProviders.toList(),
         failOnPendingTimers = failOnPendingTimers,
+        requireAllActionsFired = requireAllActionsFired,
         timeout = timeout,
         fingerprint = fingerprint,
         maxRuns = maxRuns,
@@ -461,6 +485,8 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
       n = actions.size,
       deduplicate = fingerprint != null,
       maxRuns = maxRuns,
+      actionLabels = actions.map { it.label },
+      requireAllActionsFired = requireAllActionsFired,
       missingCoverage = { coverageGoals.map { it.first }.filter { it !in covered } },
     ) { prefix ->
       val outcome = run(prefix, covered)
@@ -470,6 +496,7 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
         fingerprint = outcome.fingerprint,
         enabledNext = outcome.enabledNext,
         terminal = outcome.enabledNext.isEmpty(),
+        lastActionExecuted = outcome.lastStepExecuted,
       )
     }
   }
@@ -509,6 +536,7 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
     val failure: Failure<S>?,
     val fingerprint: Any?,
     val enabledNext: List<Int>,
+    val lastStepExecuted: Boolean,
   )
 
   private fun run(
@@ -523,6 +551,7 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
     var failedState: S? = null // the state an emission-time invariant rejected
     var fp: Any? = null
     var enabledNext: List<Int> = emptyList()
+    var lastStepExecuted = true
     fun fail(t: Throwable) {
       val property = (t as? PropertyViolation)?.property ?: "presenter runs without error"
       failure = Failure(trace.toList(), property, failedState ?: history.lastOrNull(), t)
@@ -612,6 +641,7 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
 
           step.recreatesScreen -> {
             if (!leftScreen) {
+              lastStepExecuted = true
               retaining = true
               val saved = retainedRegistry.saveAll()
               screen.cancel()
@@ -625,10 +655,13 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
               mountPresenter()
               settleAndCheck(record = false)
               retainedRegistry.forgetUnclaimedValues()
+            } else {
+              lastStepExecuted = false
             }
           }
 
           else -> {
+            lastStepExecuted = true
             if (step.leavesScreen) {
               retaining = false
               leftScreen = true
@@ -664,7 +697,7 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
       dispatcher.drain()
       if (failure == null) violation?.let(::fail)
     }
-    return Outcome(history, failure, fp, enabledNext)
+    return Outcome(history, failure, fp, enabledNext, lastStepExecuted)
   }
 
   /** Presenter work only runs between actions, so an action that waits on the presenter can only time out. */
