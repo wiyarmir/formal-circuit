@@ -522,6 +522,18 @@ public class CoreModelChecker<State, Input, Effect, Rejection> private construct
       current = step.nextState
       for ((name, check) in stateInvariants) guard(name) { check(current) }
     }
+    if (checkDeadlock) {
+      val accepted = inputs(current).any { input ->
+        either<Rejection, Transition<State, Effect>> { reduce(current, input) } is Either.Right
+      }
+      if (!accepted) {
+        guard("deadlock-free") {
+          if (!allowTerminal(current)) {
+            throw AssertionError("deadlock: no enabled input accepted from state $current")
+          }
+        }
+      }
+    }
     return current
   }
 

@@ -79,6 +79,8 @@ class ContractsAndVerdictTest {
         faultSpec = faultSpec,
         faultCfg = safetyCfg,
         witnessCfg = witnessCfg,
+        expectedFaultProperty = "Safety",
+        expectedWitnessInvariant = "NeverNavigated",
       )
       val verified = assertIs<Either.Right<VerifiedContract>>(verdict).value
       assertTrue((verified.pristine.distinctStates ?: 0L) > 1L)
@@ -92,6 +94,8 @@ class ContractsAndVerdictTest {
         faultSpec = safeSpec,
         faultCfg = safetyCfg,
         witnessCfg = witnessCfg,
+        expectedFaultProperty = "Safety",
+        expectedWitnessInvariant = "NeverNavigated",
       )
       assertIs<ContractVerdictFailure.FaultNotCaught>(
         assertIs<Either.Left<ContractVerdictFailure>>(badFault).value,
@@ -104,6 +108,8 @@ class ContractsAndVerdictTest {
         faultSpec = faultSpec,
         faultCfg = safetyCfg,
         witnessCfg = safetyCfg,
+        expectedFaultProperty = "Safety",
+        expectedWitnessInvariant = "NeverNavigated",
       )
       assertIs<ContractVerdictFailure.WitnessUnreachable>(
         assertIs<Either.Left<ContractVerdictFailure>>(badWitness).value,
@@ -124,13 +130,28 @@ class ContractsAndVerdictTest {
       evaluateContractVerdict(ok, safetyHit, witnessHit, "Safety", "NeverNavigated"),
     )
     assertIs<ContractVerdictFailure.FaultNotCaught>(
-      assertIs<Either.Left<ContractVerdictFailure>>(evaluateContractVerdict(ok, deadlock, witnessHit)).value,
+      assertIs<Either.Left<ContractVerdictFailure>>(
+        evaluateContractVerdict(ok, deadlock, witnessHit, "Safety", "NeverNavigated"),
+      ).value,
     )
     assertIs<ContractVerdictFailure.WitnessUnreachable>(
-      assertIs<Either.Left<ContractVerdictFailure>>(evaluateContractVerdict(ok, safetyHit, deadlock)).value,
+      assertIs<Either.Left<ContractVerdictFailure>>(
+        evaluateContractVerdict(ok, safetyHit, deadlock, "Safety", "NeverNavigated"),
+      ).value,
     )
     assertIs<ContractVerdictFailure.PristineFailed>(
-      assertIs<Either.Left<ContractVerdictFailure>>(evaluateContractVerdict(safetyHit, safetyHit, witnessHit)).value,
+      assertIs<Either.Left<ContractVerdictFailure>>(
+        evaluateContractVerdict(safetyHit, safetyHit, witnessHit, "Safety", "NeverNavigated"),
+      ).value,
+    )
+    val livenessHit = TlcResult.LivenessViolated("violated", 12)
+    assertIs<Either.Right<VerifiedContract>>(
+      evaluateContractVerdict(ok, livenessHit, witnessHit, expectedWitnessInvariant = "NeverNavigated", expectFaultLiveness = true),
+    )
+    assertIs<ContractVerdictFailure.FaultNotCaught>(
+      assertIs<Either.Left<ContractVerdictFailure>>(
+        evaluateContractVerdict(ok, safetyHit, witnessHit, expectedWitnessInvariant = "NeverNavigated", expectFaultLiveness = true),
+      ).value,
     )
   }
 

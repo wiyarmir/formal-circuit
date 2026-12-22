@@ -302,5 +302,38 @@ class CoreModelCheckerTest {
       .build()
       .check()
     assertEquals("deadlock-free", assertIs<CoreCheckResult.Violated<Int, Int, Unit, String>>(throwingAllow).property)
+
+    // replay() also checks deadlockFree at the final state (including initial-state deadlock).
+    val initialDeadlockChecker = CoreModelChecker.forEither<Int, Int, Unit, String>(
+      initial = 0,
+      inputs = { listOf(1) },
+      reduce = { _, _ -> Either.Left("blocked") },
+    )
+      .deadlockFree()
+      .build()
+    assertEquals("deadlock-free", assertIs<CoreCheckResult.Violated<Int, Int, Unit, String>>(initialDeadlockChecker.check()).property)
+    assertEquals("deadlock-free", assertFailsWith<PropertyViolation> { initialDeadlockChecker.replay() }.property)
+  }
+
+  @Test
+  fun `leadsTo handles nullable states where null disables weak fairness`() {
+    val result = CoreModelChecker.forEither<Int?, String, Unit, Unit>(
+      initial = null,
+      inputs = { listOf("toggle", "finish") },
+      reduce = { s, i ->
+        when {
+          i == "toggle" -> Either.Right(Transition(if (s == null) 1 else null))
+          i == "finish" && s == 1 -> Either.Right(Transition(2))
+          else -> Either.Left(Unit)
+        }
+      },
+    )
+      .fair(name = "finish", enabled = { it == 1 }, taken = { from, i, _ -> from == 1 && i == "finish" })
+      .leadsTo(name = "reaches 2", trigger = { it == null }, goal = { it == 2 })
+      .build()
+      .check()
+    val violated = assertIs<CoreCheckResult.LivenessViolated<Int?, String, Unit, Unit>>(result)
+    assertEquals("reaches 2", violated.property)
+    assertTrue(violated.cycle.isNotEmpty())
   }
 }
