@@ -167,3 +167,19 @@ public fun <State, Input, Effect, Rejection> recordCoreTrace(
   }
   return observations
 }
+
+/**
+ * Collapses consecutive identical [TlaValue.Record] observations (stuttering steps) while preserving
+ * the initial state and every state change. Useful when bridging Level A `recordTrace` outputs into
+ * TLA+ specifications whose `Next` relation does not allow stuttering.
+ */
+public fun List<TlaValue.Record>.dedupStuttering(): List<TlaValue.Record> {
+  if (size <= 1) return toList()
+  val result = ArrayList<TlaValue.Record>(size)
+  for (record in this) {
+    if (result.isEmpty() || result.last() != record) {
+      result += record
+    }
+  }
+  return result
+}

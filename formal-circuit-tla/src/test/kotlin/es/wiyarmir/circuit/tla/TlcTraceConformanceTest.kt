@@ -1,7 +1,21 @@
 package es.wiyarmir.circuit.tla
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import com.slack.circuit.runtime.CircuitUiState
+import com.slack.circuit.runtime.presenter.Presenter
+import es.wiyarmir.circuit.CircuitModelChecker
+import es.wiyarmir.circuit.DeferredCall
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import org.junit.jupiter.api.Test
 import java.nio.file.Path
+import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
@@ -117,5 +131,78 @@ class TlcTraceConformanceTest {
     assertIs<TraceConformanceResult.Error>(
       runner.validateTrace(specDir, "SignOutStore", singleObs, 5, obs),
     )
+  }
+
+  private data class QuoteUiState(
+    val price: Int,
+    val submitting: Boolean,
+    val done: Boolean,
+    val onBuy: () -> Unit,
+  ) : CircuitUiState
+
+  @Test
+  fun `level A CircuitModelChecker recordTrace conforms to QuoteConfirm TLA+ spec and rejects racy trace`() {
+    class Env {
+      val prices = MutableStateFlow(0)
+      val orderCall = DeferredCall<String, Unit>()
+      var orderPrice = 0
+    }
+
+    fun buildChecker(latchPrice: Boolean) = CircuitModelChecker.forPresenter(::Env) { env ->
+      object : Presenter<QuoteUiState> {
+        @Composable
+        override fun present(): QuoteUiState {
+          val price by env.prices.collectAsState()
+          var submitting by remember { mutableStateOf(false) }
+          var done by remember { mutableStateOf(false) }
+          val scope = rememberCoroutineScope()
+          return QuoteUiState(price, submitting, done) {
+            if (price > 0 && !submitting && !done) {
+              val latched = price
+              submitting = true
+              scope.launch {
+                env.orderCall.await()
+                env.orderPrice = if (latchPrice) latched else env.prices.value
+                submitting = false
+                done = true
+              }
+            }
+          }
+        }
+      }
+    }
+      .action("Price(100)") { env, _ -> env.prices.value = 100 }
+      .action("Price(105)") { env, _ -> env.prices.value = 105 }
+      .action("TapBuy") { _, s -> s.onBuy() }
+      .action("OrderReturns") { env, _ -> env.orderCall.succeed(Unit) }
+      .build()
+
+    val observe: (Env, QuoteUiState) -> TlaValue.Record = { env, s ->
+      tlaRecord(
+        "price" to TlaValue.Num(s.price),
+        "submitting" to TlaValue.Bool(s.submitting),
+        "done" to TlaValue.Bool(s.done),
+        "orderPrice" to TlaValue.Num(env.orderPrice),
+      )
+    }
+
+    val safeTrace = buildChecker(latchPrice = true)
+      .recordTrace("Price(100)", "TapBuy", "Price(105)", "OrderReturns", observe = observe)
+      .dedupStuttering()
+    assertEquals(5, safeTrace.size)
+    runner.validateRecords(specDir, "QuoteConfirm", safeTrace).assertAccepted()
+
+    val racyTrace = buildChecker(latchPrice = false)
+      .recordTrace("Price(100)", "TapBuy", "Price(105)", "OrderReturns", observe = observe)
+      .dedupStuttering()
+    assertIs<TraceConformanceResult.Rejected>(
+      runner.validateRecords(specDir, "QuoteConfirm", racyTrace),
+    )
+
+    val a = tlaRecord("x" to TlaValue.Num(1))
+    val b = tlaRecord("x" to TlaValue.Num(2))
+    assertEquals(emptyList(), emptyList<TlaValue.Record>().dedupStuttering())
+    assertEquals(listOf(a), listOf(a).dedupStuttering())
+    assertEquals(listOf(a, b, a), listOf(a, a, b, a).dedupStuttering())
   }
 }
