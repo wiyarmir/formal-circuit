@@ -26,6 +26,7 @@ public final class es/wiyarmir/circuit/CircuitModelChecker$Builder {
 	public final fun build ()Les/wiyarmir/circuit/CircuitModelChecker;
 	public final fun cover (Ljava/lang/String;Lkotlin/jvm/functions/Function2;)Les/wiyarmir/circuit/CircuitModelChecker$Builder;
 	public final fun eventually (Ljava/lang/String;Lkotlin/jvm/functions/Function2;)Les/wiyarmir/circuit/CircuitModelChecker$Builder;
+	public final fun failOnPendingTimers ()Les/wiyarmir/circuit/CircuitModelChecker$Builder;
 	public final fun fingerprint (Lkotlin/jvm/functions/Function2;)Les/wiyarmir/circuit/CircuitModelChecker$Builder;
 	public final fun invariant (Ljava/lang/String;Lkotlin/jvm/functions/Function2;)Les/wiyarmir/circuit/CircuitModelChecker$Builder;
 	public final fun leaveScreen (Ljava/lang/String;Lkotlin/jvm/functions/Function1;)Les/wiyarmir/circuit/CircuitModelChecker$Builder;
@@ -391,6 +392,7 @@ public final class es/wiyarmir/circuit/SuspendModelChecker$Builder {
 	public final fun build ()Les/wiyarmir/circuit/SuspendModelChecker;
 	public final fun cover (Ljava/lang/String;Lkotlin/jvm/functions/Function1;)Les/wiyarmir/circuit/SuspendModelChecker$Builder;
 	public final fun eventually (Ljava/lang/String;Lkotlin/jvm/functions/Function1;)Les/wiyarmir/circuit/SuspendModelChecker$Builder;
+	public final fun failOnPendingTimers ()Les/wiyarmir/circuit/SuspendModelChecker$Builder;
 	public final fun fingerprint (Lkotlin/jvm/functions/Function1;)Les/wiyarmir/circuit/SuspendModelChecker$Builder;
 	public final fun invariant (Ljava/lang/String;Lkotlin/jvm/functions/Function1;)Les/wiyarmir/circuit/SuspendModelChecker$Builder;
 	public final fun maxRuns (I)Les/wiyarmir/circuit/SuspendModelChecker$Builder;
