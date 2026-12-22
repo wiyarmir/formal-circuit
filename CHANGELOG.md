@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-22
+
+### Added
+- `SaveableStateRegistry` (`LocalSaveableStateRegistry`) hosting in `CircuitModelChecker` alongside `RetainedStateRegistry` so `rememberSaveable` state survives `recreateScreen`.
+- `CircuitModelChecker.Builder.processDeath(label, enabledWhen, onProcessDeath)` simulating Android process death (keeps `rememberSaveable` state, drops `rememberRetained` and plain `remember` state).
+- Binary-compatible `CircuitModelChecker.Builder.recreateScreen` overload whose `onRecreate` callback also receives the latest `CircuitUiState`.
+- `.setup { env -> ... }` suspending setup hook on `CircuitModelChecker.Builder` and `SuspendModelChecker.Builder` running on the checker's stepped dispatcher before mount / initial invariants.
+- `.formatState(...)` on `CircuitModelChecker.Builder` and `SuspendModelChecker.Builder` to customize `Failure.lastState` formatting, with default `Failure.toString()` state output capped at 500 chars.
+- `.continueOnViolation(maxViolations)` on `CircuitModelChecker.Builder` and `SuspendModelChecker.Builder` returning the shortest failure per distinct violated property in `ExplorationResult.Violated.allFailures`.
+
+### Fixed
+- `SuspendModelChecker` now counts and reports `statesSeen` instead of returning `0`.
+- `CircuitModelChecker` rejects overriding managed `LocalRetainedStateRegistry` or `LocalSaveableStateRegistry` via `provideLocals`.
+- Updated `docs/guide.md` dependency snippets and `CHANGELOG.md` release links; `.github/workflows/snapshot.yml` skips non-SNAPSHOT release pushes cleanly.
+
 ## [0.4.0] - 2026-12-22
 
 ### Added
@@ -57,7 +72,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Experimental submodule `:formal-circuit-tla`: pinned TLC (`tla2tools.jar` `v1.8.0`, SHA-256 verified) runner and finite-prefix trace conformance with explicit reachability witnesses (`TraceNotComplete`).
 - Quality & release infrastructure: multi-module Gradle layout (`:formal-circuit`, `:formal-circuit-tla`) with `gradle/libs.versions.toml`, Kotlin explicit API mode, Kotlin ABI validation (`formal-circuit/api/formal-circuit.api`), detekt + ktlint, Sonatype Central snapshot and 1-click release workflows, Renovate JDK tracking (`.github/.java-version`), `CONTRIBUTING.md`, `SECURITY.md`, and `docs/{guide,decisions,publishing}.md`.
 
-[Unreleased]: https://github.com/wiyarmir/formal-circuit/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/wiyarmir/formal-circuit/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/wiyarmir/formal-circuit/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/wiyarmir/formal-circuit/releases/tag/v0.4.0
 [0.3.0]: https://github.com/wiyarmir/formal-circuit/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/wiyarmir/formal-circuit/compare/v0.1.0...v0.2.0
