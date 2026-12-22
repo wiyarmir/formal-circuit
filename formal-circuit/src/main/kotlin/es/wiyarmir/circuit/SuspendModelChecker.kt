@@ -25,6 +25,7 @@ public class SuspendModelChecker<Env> private constructor(
   private val eventually: List<Pair<String, (Env) -> Unit>>,
   private val coverageGoals: List<Pair<String, (Env) -> Boolean>>,
   private val refinements: List<Refinement<Env, *>>,
+  private val failOnPendingTimers: Boolean,
   private val fingerprint: ((Env) -> Any?)?,
   private val maxRuns: Int?,
 ) {
@@ -63,6 +64,7 @@ public class SuspendModelChecker<Env> private constructor(
     private val eventually = mutableListOf<Pair<String, (Env) -> Unit>>()
     private val coverageGoals = mutableListOf<Pair<String, (Env) -> Boolean>>()
     private val refinements = mutableListOf<Refinement<Env, *>>()
+    private var failOnPendingTimers = false
     private var fingerprint: ((Env) -> Any?)? = null
     private var maxRuns: Int? = null
 
@@ -151,6 +153,15 @@ public class SuspendModelChecker<Env> private constructor(
     }
 
     /**
+     * Fails any complete ordering that finishes with an uncancelled `delay` or `withTimeout` still
+     * pending on the virtual clock, catching forgotten [advanceTime] actions or leaked timers.
+     * Cannot be combined with [fingerprint] pruning.
+     */
+    public fun failOnPendingTimers(): Builder<Env> = apply {
+      failOnPendingTimers = true
+    }
+
+    /**
      * Supplies a structural state fingerprint used to prune prefix branches that executed the same action
      * set and reached an equivalent [Env].
      */
@@ -172,6 +183,9 @@ public class SuspendModelChecker<Env> private constructor(
       require(fingerprint == null || actions.none { it.advanceTimeMs != null }) {
         "fingerprint pruning cannot be combined with advanceTime actions"
       }
+      require(fingerprint == null || !failOnPendingTimers) {
+        "fingerprint pruning cannot be combined with failOnPendingTimers"
+      }
       return SuspendModelChecker(
         env = env,
         actions = actions.toList(),
@@ -179,6 +193,7 @@ public class SuspendModelChecker<Env> private constructor(
         eventually = eventually.toList(),
         coverageGoals = coverageGoals.toList(),
         refinements = refinements.toList(),
+        failOnPendingTimers = failOnPendingTimers,
         fingerprint = fingerprint,
         maxRuns = maxRuns,
       )
@@ -311,7 +326,17 @@ public class SuspendModelChecker<Env> private constructor(
         settleAndCheck(record = recordAfterStep)
       }
       enabledNext = actions.indices.filter { idx -> idx !in prefix && actions[idx].enabledWhen(created) }
-      if (enabledNext.isEmpty()) eventually.forEach { (name, c) -> guard(name) { c(created) } }
+      if (enabledNext.isEmpty()) {
+        eventually.forEach { (name, c) -> guard(name) { c(created) } }
+        if (failOnPendingTimers) {
+          dispatcher.nextPendingTimerDelayMs()?.let { remainingMs ->
+            throw PropertyViolation(
+              "no pending timers",
+              AssertionError("run ended with pending timer due in ${remainingMs}ms"),
+            )
+          }
+        }
+      }
       fp = fingerprint?.invoke(created)
     } catch (t: Throwable) {
       recordFailure(t)

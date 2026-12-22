@@ -208,6 +208,7 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
   private val coverageGoals: List<Pair<String, (Env, S) -> Boolean>>,
   private val refinements: List<Refinement<Env, S, *>>,
   private val localProviders: List<(Env) -> List<ProvidedValue<*>>>,
+  private val failOnPendingTimers: Boolean,
   private val timeout: Duration,
   private val fingerprint: ((Env, S?) -> Any?)?,
   private val maxRuns: Int?,
@@ -251,6 +252,7 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
     private val coverageGoals = mutableListOf<Pair<String, (Env, S) -> Boolean>>()
     private val refinements = mutableListOf<Refinement<Env, S, *>>()
     private val localProviders = mutableListOf<(Env) -> List<ProvidedValue<*>>>()
+    private var failOnPendingTimers = false
     private var timeout = 10.seconds
     private var fingerprint: ((Env, S?) -> Any?)? = null
     private var maxRuns: Int? = null
@@ -400,6 +402,15 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
       localProviders += values
     }
 
+    /**
+     * Fails any complete ordering that finishes with an uncancelled `delay` or `withTimeout` still
+     * pending on the virtual clock, catching forgotten [advanceTime] actions or leaked timers.
+     * Cannot be combined with [fingerprint] pruning.
+     */
+    public fun failOnPendingTimers(): Builder<Env, S> = apply {
+      failOnPendingTimers = true
+    }
+
     /** Sets the per-action timeout. Defaults to 10 seconds. */
     public fun timeout(duration: Duration): Builder<Env, S> = apply { timeout = duration }
 
@@ -420,6 +431,9 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
       require(fingerprint == null || actions.none { it.advanceTimeMs != null }) {
         "fingerprint pruning cannot be combined with advanceTime actions"
       }
+      require(fingerprint == null || !failOnPendingTimers) {
+        "fingerprint pruning cannot be combined with failOnPendingTimers"
+      }
       return CircuitModelChecker(
         env = env,
         presenter = presenter,
@@ -429,6 +443,7 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
         coverageGoals = coverageGoals.toList(),
         refinements = refinements.toList(),
         localProviders = localProviders.toList(),
+        failOnPendingTimers = failOnPendingTimers,
         timeout = timeout,
         fingerprint = fingerprint,
         maxRuns = maxRuns,
@@ -630,7 +645,17 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
       } else {
         actions.indices.filter { idx -> idx !in prefix && actions[idx].enabledWhen(e, lastState) }
       }
-      if (enabledNext.isEmpty()) eventually.forEach { (name, c) -> guard(name) { c(e, history) } }
+      if (enabledNext.isEmpty()) {
+        eventually.forEach { (name, c) -> guard(name) { c(e, history) } }
+        if (failOnPendingTimers) {
+          dispatcher.nextPendingTimerDelayMs()?.let { remainingMs ->
+            throw PropertyViolation(
+              "no pending timers",
+              AssertionError("run ended with pending timer due in ${remainingMs}ms"),
+            )
+          }
+        }
+      }
       fp = fingerprint?.invoke(e, lastState)
     } catch (t: Throwable) {
       fail(t)
@@ -751,6 +776,12 @@ internal class StepDispatcher : CoroutineDispatcher(), Delay {
     }
     nowMs = target
     return firedAtTarget
+  }
+
+  fun nextPendingTimerDelayMs(): Long? {
+    while (timers.peek()?.cancelled == true) timers.poll()
+    val next = timers.peek() ?: return null
+    return next.deadlineMs - nowMs
   }
 
   fun runOne(): Boolean = queue.poll()?.run()?.let { true } ?: false

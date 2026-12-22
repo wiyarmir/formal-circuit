@@ -208,4 +208,69 @@ class VirtualTimeTest {
       .check()
       .assertPassed()
   }
+
+  @Test
+  fun `failOnPendingTimers catches forgotten advanceTime and passes once timers fire or cancel`() {
+    class TimerEnv
+
+    val forgotten = SuspendModelChecker.forCode { TimerEnv() }
+      .action("Schedule") { delay(5.seconds) }
+      .failOnPendingTimers()
+      .build()
+      .check()
+    val violated = assertIs<ExplorationResult.Violated<TimerEnv>>(forgotten)
+    assertEquals("no pending timers", violated.failure.property)
+
+    // Advancing past the timer clears it.
+    SuspendModelChecker.forCode { TimerEnv() }
+      .action("Schedule") { delay(5.seconds) }
+      .advanceTime("5s", 5.seconds, enabledWhen = { true })
+      .failOnPendingTimers()
+      .build()
+      .check()
+      .also { assertIs<ExplorationResult.Violated<TimerEnv>>(it) } // fails on 5s -> Schedule ordering
+
+    SuspendModelChecker.forCode { TimerEnv() }
+      .action("Schedule") { delay(5.seconds) }
+      .advanceTime("5s", 5.seconds)
+      .failOnPendingTimers()
+      .build()
+      .replay("Schedule", "5s")
+
+    val circuitForgotten = CircuitModelChecker.forPresenter(::TimerEnv) {
+      object : Presenter<CountdownState> {
+        @Composable
+        override fun present(): CountdownState {
+          LaunchedEffect(Unit) { delay(5.seconds) }
+          return CountdownState(0)
+        }
+      }
+    }
+      .failOnPendingTimers()
+      .build()
+      .check()
+    assertEquals("no pending timers", assertIs<ExplorationResult.Violated<CountdownState>>(circuitForgotten).failure.property)
+
+    CircuitModelChecker.forPresenter(::TimerEnv) {
+      object : Presenter<CountdownState> {
+        @Composable
+        override fun present(): CountdownState {
+          LaunchedEffect(Unit) { delay(5.seconds) }
+          return CountdownState(0)
+        }
+      }
+    }
+      .leaveScreen()
+      .failOnPendingTimers()
+      .build()
+      .check()
+      .assertPassed()
+
+    assertFailsWith<IllegalArgumentException> {
+      SuspendModelChecker.forCode { Unit }
+        .failOnPendingTimers()
+        .fingerprint { it }
+        .build()
+    }
+  }
 }
