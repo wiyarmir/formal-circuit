@@ -26,6 +26,7 @@ public class SuspendModelChecker<Env> private constructor(
   private val coverageGoals: List<Pair<String, (Env) -> Boolean>>,
   private val refinements: List<Refinement<Env, *>>,
   private val failOnPendingTimers: Boolean,
+  private val failOnPendingActions: Boolean,
   private val requireAllActionsFired: Boolean,
   private val fingerprint: ((Env) -> Any?)?,
   private val maxRuns: Int?,
@@ -67,6 +68,7 @@ public class SuspendModelChecker<Env> private constructor(
     private val coverageGoals = mutableListOf<Pair<String, (Env) -> Boolean>>()
     private val refinements = mutableListOf<Refinement<Env, *>>()
     private var failOnPendingTimers = false
+    private var failOnPendingActions = false
     private var requireAllActionsFired = false
     private var fingerprint: ((Env) -> Any?)? = null
     private var maxRuns: Int? = null
@@ -165,6 +167,16 @@ public class SuspendModelChecker<Env> private constructor(
     }
 
     /**
+     * Fails any complete ordering (with no further enabled actions) that finishes with an
+     * unfinished driver action job still active (for example, awaiting an unresolved deferred),
+     * excluding long-lived jobs launched on the environment scope. Cannot be combined with
+     * [fingerprint] pruning.
+     */
+    public fun failOnPendingActions(): Builder<Env> = apply {
+      failOnPendingActions = true
+    }
+
+    /**
      * Returns [ExplorationResult.Uncovered] if any declared action label never fired across all
      * explored prefixes (catching dead `enabledWhen` guards).
      */
@@ -197,6 +209,9 @@ public class SuspendModelChecker<Env> private constructor(
       require(fingerprint == null || !failOnPendingTimers) {
         "fingerprint pruning cannot be combined with failOnPendingTimers"
       }
+      require(fingerprint == null || !failOnPendingActions) {
+        "fingerprint pruning cannot be combined with failOnPendingActions"
+      }
       return SuspendModelChecker(
         env = env,
         actions = actions.toList(),
@@ -205,6 +220,7 @@ public class SuspendModelChecker<Env> private constructor(
         coverageGoals = coverageGoals.toList(),
         refinements = refinements.toList(),
         failOnPendingTimers = failOnPendingTimers,
+        failOnPendingActions = failOnPendingActions,
         requireAllActionsFired = requireAllActionsFired,
         fingerprint = fingerprint,
         maxRuns = maxRuns,
@@ -328,13 +344,14 @@ public class SuspendModelChecker<Env> private constructor(
         if (record) onSettled?.invoke(created)
       }
       settleAndCheck()
+      val launchedJobs = mutableListOf<Pair<String, Job>>()
       for (step in steps) {
         trace += step.label
         val deltaMs = step.advanceTimeMs
         val recordAfterStep = if (deltaMs != null) {
           !dispatcher.advanceTimeBy(deltaMs) { settleAndCheck(record = true) }
         } else {
-          driverScope.launch { step.run(created) }
+          launchedJobs += step.label to driverScope.launch { step.run(created) }
           true
         }
         settleAndCheck(record = recordAfterStep)
@@ -347,6 +364,15 @@ public class SuspendModelChecker<Env> private constructor(
             throw PropertyViolation(
               "no pending timers",
               AssertionError("run ended with pending timer due in ${remainingMs}ms"),
+            )
+          }
+        }
+        if (failOnPendingActions) {
+          val stranded = launchedJobs.filter { (_, job) -> !job.isCompleted }.map { (label, _) -> label }
+          if (stranded.isNotEmpty()) {
+            throw PropertyViolation(
+              "no pending actions",
+              AssertionError("run ended with unfinished action(s): ${stranded.joinToString()}"),
             )
           }
         }

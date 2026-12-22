@@ -10,6 +10,7 @@ import com.slack.circuit.runtime.CircuitUiState
 import com.slack.circuit.runtime.presenter.Presenter
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
@@ -297,5 +298,40 @@ class CheckerBehaviourTest {
       .check()
     val uncoveredCircuit = assertIs<ExplorationResult.Uncovered<Count>>(deadCircuit)
     assertEquals(listOf("action never fired: Dead"), uncoveredCircuit.missingGoals)
+  }
+
+  @Test
+  fun `failOnPendingActions catches stranded driver jobs while ignoring envScope background jobs`() {
+    class PendingEnv {
+      val call = DeferredCall<String, Int>()
+      var result = 0
+    }
+    val stranded = SuspendModelChecker.forCode { PendingEnv() }
+      .action("WaitForever") { it.call.await() }
+      .failOnPendingActions()
+      .build()
+      .check()
+    val violated = assertIs<ExplorationResult.Violated<PendingEnv>>(stranded)
+    assertEquals("no pending actions", violated.failure.property)
+    assertTrue(violated.failure.toString().contains("WaitForever"))
+
+    // Long-lived envScope job does not trigger failOnPendingActions once driver actions finish.
+    SuspendModelChecker.forCode { scope ->
+      val env = PendingEnv()
+      scope.launch { env.call.await() }
+      env
+    }
+      .action("Done") { it.result = 1 }
+      .failOnPendingActions()
+      .build()
+      .check()
+      .assertPassed()
+
+    assertFailsWith<IllegalArgumentException> {
+      SuspendModelChecker.forCode { PendingEnv() }
+        .failOnPendingActions()
+        .fingerprint { it.result }
+        .build()
+    }
   }
 }

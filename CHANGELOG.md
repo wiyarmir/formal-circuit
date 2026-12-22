@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `List<TlaValue.Record>.dedupStuttering()` in `:formal-circuit-tla` for collapsing consecutive identical observations when bridging Level A `recordTrace` outputs into non-stuttering TLA+ specs.
 - `CoreModelChecker.Builder.deadlockFree(allowTerminal)` to catch reachable states with zero accepted transitions (`property = "deadlock-free"`).
 - `ExplorationResult.Passed.actionCounts` and `.requireAllActionsFired()` on `CircuitModelChecker.Builder` and `SuspendModelChecker.Builder` to report per-action firing counts and fail with `Uncovered` when a declared action never fires (catching dead `enabledWhen` guards).
+- `SuspendModelChecker.Builder.failOnPendingActions()` to fail complete runs that end with unfinished driver action jobs (such as an action stranded on an unresolved deferred), ignoring long-lived `envScope` jobs.
 
 ### Fixed
 - `evaluateContractVerdict` and `TlcRunner.verifyContract` now require explicit `expectedWitnessInvariant` and either `expectedFaultProperty` or `expectFaultLiveness = true` so unrelated invariant failures cannot falsely pass a contract verdict.
