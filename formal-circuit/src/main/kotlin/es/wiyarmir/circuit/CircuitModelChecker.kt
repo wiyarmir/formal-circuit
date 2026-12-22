@@ -21,6 +21,7 @@ import kotlinx.coroutines.DisposableHandle
 import kotlinx.coroutines.InternalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.util.PriorityQueue
@@ -73,14 +74,35 @@ public class Failure<S>(
   public val property: String,
   public val lastState: S?,
   public val cause: Throwable,
+  private val stateSummary: String? = null,
 ) {
+  /** Binary-compatible constructor without a custom formatted state summary. */
+  public constructor(
+    trace: List<String>,
+    property: String,
+    lastState: S?,
+    cause: Throwable,
+  ) : this(trace, property, lastState, cause, stateSummary = null)
+
   /** Formats a one-line JUnit test body that replays [trace]. */
   public fun replayTest(checkerExpr: String = "checker"): String =
     "@Test fun replay() = $checkerExpr.replay(${trace.joinToString { "\"$it\"" }})"
 
   override fun toString(): String =
     "'$property' violated after ${trace.ifEmpty { listOf("<start>") }.joinToString(" → ")}: " +
-      "${((cause as? PropertyViolation)?.cause ?: cause).message}\nlast state: $lastState\n${replayTest()}"
+      "${((cause as? PropertyViolation)?.cause ?: cause).message}\n" +
+      "last state: ${stateSummary ?: formatDefaultState(lastState)}\n${replayTest()}"
+}
+
+private const val MAX_DEFAULT_STATE_CHARS = 500
+
+internal fun formatDefaultState(state: Any?): String {
+  val raw = state.toString()
+  return if (raw.length <= MAX_DEFAULT_STATE_CHARS) {
+    raw
+  } else {
+    raw.take(MAX_DEFAULT_STATE_CHARS) + "… (truncated; use formatState(...) to customize)"
+  }
 }
 
 /**
@@ -125,7 +147,7 @@ public sealed interface ExplorationResult<S> {
   public fun assertPassed(): Passed<S> = when (this) {
     is Passed -> this
 
-    is Violated -> throw AssertionError(failure.toString(), failure.cause)
+    is Violated -> throw AssertionError(toString(), failure.cause)
 
     is Truncated -> throw AssertionError(
       "Exploration stopped early after $runs runs (maxRuns reached) before finishing all orderings",
@@ -161,7 +183,11 @@ public sealed interface ExplorationResult<S> {
       "Passed(runs=$runs, completeOrderings=$completeOrderings, statesSeen=$statesSeen, durationMs=$durationMs)"
   }
 
-  /** A property was violated on a shortest discovered prefix ([failure]). */
+  /**
+   * One or more properties were violated. [failure] is the first shortest failure; when
+   * `continueOnViolation(...)` is enabled, [allFailures] contains the shortest failure per distinct
+   * violated property.
+   */
   public class Violated<S>(
     public val failure: Failure<S>,
     override val runs: Int,
@@ -169,8 +195,23 @@ public sealed interface ExplorationResult<S> {
     override val statesSeen: Int,
     override val durationMs: Long,
     override val prunedBranches: Int = 0,
+    public val allFailures: List<Failure<S>> = listOf(failure),
   ) : Failed<S> {
-    override fun toString(): String = failure.toString()
+    public constructor(
+      failure: Failure<S>,
+      runs: Int,
+      completeOrderings: Int,
+      statesSeen: Int,
+      durationMs: Long,
+      prunedBranches: Int = 0,
+    ) : this(failure, runs, completeOrderings, statesSeen, durationMs, prunedBranches, listOf(failure))
+
+    override fun toString(): String =
+      if (allFailures.size <= 1) {
+        failure.toString()
+      } else {
+        allFailures.mapIndexed { idx, f -> "[${idx + 1}/${allFailures.size}] $f" }.joinToString("\n\n")
+      }
   }
 
   /** Exploration stopped early because `maxRuns` was hit before all prefixes were explored. */
@@ -225,11 +266,14 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
   private val coverageGoals: List<Pair<String, (Env, S) -> Boolean>>,
   private val refinements: List<Refinement<Env, S, *>>,
   private val localProviders: List<(Env) -> List<ProvidedValue<*>>>,
+  private val setup: (suspend (Env) -> Unit)?,
+  private val formatState: ((S) -> String)?,
   private val failOnPendingTimers: Boolean,
   private val requireAllActionsFired: Boolean,
   private val timeout: Duration,
   private val fingerprint: ((Env, S?) -> Any?)?,
   private val maxRuns: Int?,
+  private val maxViolations: Int,
 ) {
   private class Refinement<Env, S, Abs>(
     val name: String,
@@ -270,11 +314,14 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
     private val coverageGoals = mutableListOf<Pair<String, (Env, S) -> Boolean>>()
     private val refinements = mutableListOf<Refinement<Env, S, *>>()
     private val localProviders = mutableListOf<(Env) -> List<ProvidedValue<*>>>()
+    private var setup: (suspend (Env) -> Unit)? = null
+    private var formatState: ((S) -> String)? = null
     private var failOnPendingTimers = false
     private var requireAllActionsFired = false
     private var timeout = 10.seconds
     private var fingerprint: ((Env, S?) -> Any?)? = null
     private var maxRuns: Int? = null
+    private var maxViolations: Int = 1
 
     /**
      * Registers a step to include in explored orderings. Labels must be unique.
@@ -484,8 +531,35 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
     public fun timeout(duration: Duration): Builder<Env, S> = apply { timeout = duration }
 
     /**
-     * Caps total prefix and full runs executed by [check]. When hit, [check] returns
-     * [ExplorationResult.Truncated] (never a silent pass).
+     * Registers a suspending setup hook run once per trace on the checker's dispatcher before the
+     * presenter is mounted (for seeding suspend repositories without `runBlocking`).
+     */
+    public fun setup(block: suspend (env: Env) -> Unit): Builder<Env, S> = apply {
+      val prev = setup
+      setup = if (prev == null) block else { env -> prev(env); block(env) }
+    }
+
+    /**
+     * Customizes how [Failure.lastState] is formatted in counterexample messages (handy for large
+     * presenter UI state models).
+     */
+    public fun formatState(format: (state: S) -> String): Builder<Env, S> = apply {
+      formatState = format
+    }
+
+    /**
+     * Continues exploring after a violation to collect the shortest failure per distinct violated
+     * property (up to [maxViolations]), reported in [ExplorationResult.Violated.allFailures].
+     */
+    public fun continueOnViolation(maxViolations: Int = Int.MAX_VALUE): Builder<Env, S> = apply {
+      require(maxViolations > 0) { "maxViolations must be positive" }
+      this.maxViolations = maxViolations
+    }
+
+    /**
+     * Caps total prefix and full runs executed by [check]. When hit with no violations recorded,
+     * [check] returns [ExplorationResult.Truncated] (never a silent pass); if [continueOnViolation]
+     * already collected violations before the cap, [check] returns [ExplorationResult.Violated].
      */
     public fun maxRuns(limit: Int): Builder<Env, S> = apply {
       require(limit > 0) { "maxRuns must be positive" }
@@ -512,11 +586,14 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
         coverageGoals = coverageGoals.toList(),
         refinements = refinements.toList(),
         localProviders = localProviders.toList(),
+        setup = setup,
+        formatState = formatState,
         failOnPendingTimers = failOnPendingTimers,
         requireAllActionsFired = requireAllActionsFired,
         timeout = timeout,
         fingerprint = fingerprint,
         maxRuns = maxRuns,
+        maxViolations = maxViolations,
       )
     }
   }
@@ -531,6 +608,7 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
       n = actions.size,
       deduplicate = fingerprint != null,
       maxRuns = maxRuns,
+      maxViolations = maxViolations,
       actionLabels = actions.map { it.label },
       requireAllActionsFired = requireAllActionsFired,
       missingCoverage = { coverageGoals.map { it.first }.filter { it !in covered } },
@@ -600,7 +678,9 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
     var lastStepExecuted = true
     fun fail(t: Throwable) {
       val property = (t as? PropertyViolation)?.property ?: "presenter runs without error"
-      failure = Failure(trace.toList(), property, failedState ?: history.lastOrNull(), t)
+      val state = failedState ?: history.lastOrNull()
+      val summary = state?.let { s -> formatState?.invoke(s) }
+      failure = Failure(trace.toList(), property, state, t, summary)
     }
     val dispatcher = StepDispatcher()
     // The presenter and everything it launches run on [dispatcher], one task at a time, on this thread.
@@ -614,6 +694,15 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
     var saveableRegistry = SaveableStateRegistry(restoredValues = null, canBeSaved = { true })
     try {
       val e = env(dispatcher)
+      setup?.let { setupFn ->
+        val setupScope = CoroutineScope(dispatcher + Job() + exceptionHandler)
+        val setupJob = setupScope.launch { setupFn(e) }
+        settle(dispatcher) { violation != null }
+        violation?.let { throw it }
+        if (!setupJob.isCompleted || setupJob.isCancelled) {
+          throw PropertyViolation("setup", IllegalStateException("setup did not complete normally"))
+        }
+      }
 
       val prevAbstract = arrayOfNulls<Any?>(refinements.size)
       var refinementsInitialized = false

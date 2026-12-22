@@ -57,7 +57,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Experimental submodule `:formal-circuit-tla`: pinned TLC (`tla2tools.jar` `v1.8.0`, SHA-256 verified) runner and finite-prefix trace conformance with explicit reachability witnesses (`TraceNotComplete`).
 - Quality & release infrastructure: multi-module Gradle layout (`:formal-circuit`, `:formal-circuit-tla`) with `gradle/libs.versions.toml`, Kotlin explicit API mode, Kotlin ABI validation (`formal-circuit/api/formal-circuit.api`), detekt + ktlint, Sonatype Central snapshot and 1-click release workflows, Renovate JDK tracking (`.github/.java-version`), `CONTRIBUTING.md`, `SECURITY.md`, and `docs/{guide,decisions,publishing}.md`.
 
-[Unreleased]: https://github.com/wiyarmir/formal-circuit/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/wiyarmir/formal-circuit/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/wiyarmir/formal-circuit/releases/tag/v0.4.0
 [0.3.0]: https://github.com/wiyarmir/formal-circuit/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/wiyarmir/formal-circuit/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/wiyarmir/formal-circuit/releases/tag/v0.1.0

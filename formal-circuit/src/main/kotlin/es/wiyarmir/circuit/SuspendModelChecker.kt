@@ -25,11 +25,14 @@ public class SuspendModelChecker<Env> private constructor(
   private val eventually: List<Pair<String, (Env) -> Unit>>,
   private val coverageGoals: List<Pair<String, (Env) -> Boolean>>,
   private val refinements: List<Refinement<Env, *>>,
+  private val setup: (suspend (Env) -> Unit)?,
+  private val formatState: ((Env) -> String)?,
   private val failOnPendingTimers: Boolean,
   private val failOnPendingActions: Boolean,
   private val requireAllActionsFired: Boolean,
   private val fingerprint: ((Env) -> Any?)?,
   private val maxRuns: Int?,
+  private val maxViolations: Int,
 ) {
   private class Refinement<Env, Abs>(
     val name: String,
@@ -67,11 +70,14 @@ public class SuspendModelChecker<Env> private constructor(
     private val eventually = mutableListOf<Pair<String, (Env) -> Unit>>()
     private val coverageGoals = mutableListOf<Pair<String, (Env) -> Boolean>>()
     private val refinements = mutableListOf<Refinement<Env, *>>()
+    private var setup: (suspend (Env) -> Unit)? = null
+    private var formatState: ((Env) -> String)? = null
     private var failOnPendingTimers = false
     private var failOnPendingActions = false
     private var requireAllActionsFired = false
     private var fingerprint: ((Env) -> Any?)? = null
     private var maxRuns: Int? = null
+    private var maxViolations: Int = 1
 
     /**
      * Registers a step to launch in explored orderings. Labels must be unique.
@@ -201,6 +207,29 @@ public class SuspendModelChecker<Env> private constructor(
       maxRuns = limit
     }
 
+    /**
+     * Registers a suspending setup hook run once per trace on the checker's dispatcher before the
+     * initial invariant check (for seeding suspend repositories without `runBlocking`).
+     */
+    public fun setup(block: suspend (env: Env) -> Unit): Builder<Env> = apply {
+      val prev = setup
+      setup = if (prev == null) block else { env -> prev(env); block(env) }
+    }
+
+    /** Customizes how [Failure.lastState] (the [Env]) is formatted in counterexample messages. */
+    public fun formatState(format: (env: Env) -> String): Builder<Env> = apply {
+      formatState = format
+    }
+
+    /**
+     * Continues exploring after a violation to collect the shortest failure per distinct violated
+     * property (up to [maxViolations]), reported in [ExplorationResult.Violated.allFailures].
+     */
+    public fun continueOnViolation(maxViolations: Int = Int.MAX_VALUE): Builder<Env> = apply {
+      require(maxViolations > 0) { "maxViolations must be positive" }
+      this.maxViolations = maxViolations
+    }
+
     /** Builds an immutable [SuspendModelChecker]. */
     public fun build(): SuspendModelChecker<Env> {
       require(fingerprint == null || actions.none { it.advanceTimeMs != null }) {
@@ -219,11 +248,14 @@ public class SuspendModelChecker<Env> private constructor(
         eventually = eventually.toList(),
         coverageGoals = coverageGoals.toList(),
         refinements = refinements.toList(),
+        setup = setup,
+        formatState = formatState,
         failOnPendingTimers = failOnPendingTimers,
         failOnPendingActions = failOnPendingActions,
         requireAllActionsFired = requireAllActionsFired,
         fingerprint = fingerprint,
         maxRuns = maxRuns,
+        maxViolations = maxViolations,
       )
     }
   }
@@ -238,13 +270,14 @@ public class SuspendModelChecker<Env> private constructor(
       n = actions.size,
       deduplicate = fingerprint != null,
       maxRuns = maxRuns,
+      maxViolations = maxViolations,
       actionLabels = actions.map { it.label },
       requireAllActionsFired = requireAllActionsFired,
       missingCoverage = { coverageGoals.map { it.first }.filter { it !in covered } },
     ) { prefix ->
       val outcome = run(prefix, covered)
       PrefixOutcome(
-        statesSeen = 0,
+        statesSeen = outcome.statesSeen,
         failure = outcome.failure,
         fingerprint = outcome.fingerprint,
         enabledNext = outcome.enabledNext,
@@ -284,6 +317,7 @@ public class SuspendModelChecker<Env> private constructor(
   }
 
   private class Outcome<Env>(
+    val statesSeen: Int,
     val failure: Failure<Env>?,
     val fingerprint: Any?,
     val enabledNext: List<Int>,
@@ -303,15 +337,25 @@ public class SuspendModelChecker<Env> private constructor(
     val driverScope = CoroutineScope(dispatcher + Job() + handler)
     val envScope = CoroutineScope(dispatcher + Job() + handler)
     var e: Env? = null
+    var statesSeen = 0
     var failure: Failure<Env>? = null
     var fp: Any? = null
     var enabledNext: List<Int> = emptyList()
     fun recordFailure(t: Throwable) {
       val property = (t as? PropertyViolation)?.property ?: "code runs without error"
-      failure = Failure(trace.toList(), property, e, t)
+      val summary = e?.let { envNow -> formatState?.invoke(envNow) }
+      failure = Failure(trace.toList(), property, e, t, summary)
     }
     try {
       val created = env(envScope).also { e = it }
+      setup?.let { setupFn ->
+        val setupJob = driverScope.launch { setupFn(created) }
+        settle(dispatcher) { violation != null }
+        violation?.let { throw it }
+        if (!setupJob.isCompleted || setupJob.isCancelled) {
+          throw PropertyViolation("setup", IllegalStateException("setup did not complete normally"))
+        }
+      }
       val prevAbstract = arrayOfNulls<Any?>(refinements.size)
       var refinementsInitialized = false
 
@@ -334,6 +378,7 @@ public class SuspendModelChecker<Env> private constructor(
       fun settleAndCheck(record: Boolean = true) {
         settle(dispatcher) { violation != null }
         violation?.let { throw it }
+        if (record) statesSeen++
         invariants.forEach { (name, c) -> guard(name) { c(created) } }
         checkRefinements(created)
         if (covered != null) {
@@ -386,7 +431,7 @@ public class SuspendModelChecker<Env> private constructor(
       dispatcher.drain()
       if (failure == null) violation?.let(::recordFailure)
     }
-    return Outcome(failure, fp, enabledNext)
+    return Outcome(statesSeen, failure, fp, enabledNext)
   }
 
   public companion object {
