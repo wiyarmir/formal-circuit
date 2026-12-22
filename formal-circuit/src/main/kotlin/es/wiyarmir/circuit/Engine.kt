@@ -12,6 +12,7 @@ internal class PrefixOutcome<S>(
   val fingerprint: Any? = null,
   val enabledNext: List<Int> = emptyList(),
   val terminal: Boolean = false,
+  val lastActionExecuted: Boolean = true,
 )
 
 /**
@@ -25,6 +26,8 @@ internal fun <S> exploreBreadthFirst(
   n: Int,
   deduplicate: Boolean = false,
   maxRuns: Int? = null,
+  actionLabels: List<String> = emptyList(),
+  requireAllActionsFired: Boolean = false,
   missingCoverage: () -> List<String> = { emptyList() },
   run: (prefix: List<Int>) -> PrefixOutcome<S>,
 ): ExplorationResult<S> {
@@ -35,6 +38,7 @@ internal fun <S> exploreBreadthFirst(
   var complete = 0
   var states = 0
   var pruned = 0
+  val firedByIndex = IntArray(n)
   var frontier = listOf(emptyList<Int>())
   while (frontier.isNotEmpty()) {
     val next = mutableListOf<List<Int>>()
@@ -44,6 +48,7 @@ internal fun <S> exploreBreadthFirst(
         return ExplorationResult.Truncated(runs, complete, states, elapsed(start), pruned)
       }
       val outcome = run(prefix)
+      if (prefix.isNotEmpty() && outcome.lastActionExecuted) firedByIndex[prefix.last()]++
       runs++
       states += outcome.statesSeen
       if (outcome.failure != null) {
@@ -70,11 +75,23 @@ internal fun <S> exploreBreadthFirst(
     }
     frontier = next
   }
-  val missing = missingCoverage()
+  val actionCounts = LinkedHashMap<String, Int>()
+  for (i in 0 until minOf(n, actionLabels.size)) {
+    val label = actionLabels[i]
+    actionCounts[label] = (actionCounts[label] ?: 0) + firedByIndex[i]
+  }
+  val missing = buildList {
+    addAll(missingCoverage())
+    if (requireAllActionsFired) {
+      for ((label, count) in actionCounts) {
+        if (count == 0) add("action never fired: $label")
+      }
+    }
+  }
   if (missing.isNotEmpty()) {
     return ExplorationResult.Uncovered(missing, runs, complete, states, elapsed(start), pruned)
   }
-  return ExplorationResult.Passed(runs, complete, states, elapsed(start), pruned)
+  return ExplorationResult.Passed(runs, complete, states, elapsed(start), pruned, actionCounts)
 }
 
 /**

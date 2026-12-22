@@ -37,6 +37,7 @@ public final class es/wiyarmir/circuit/CircuitModelChecker$Builder {
 	public static synthetic fun recreateScreen$default (Les/wiyarmir/circuit/CircuitModelChecker$Builder;Ljava/lang/String;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;ILjava/lang/Object;)Les/wiyarmir/circuit/CircuitModelChecker$Builder;
 	public final fun refines (Les/wiyarmir/circuit/CoreModelChecker;Ljava/lang/String;Lkotlin/jvm/functions/Function2;)Les/wiyarmir/circuit/CircuitModelChecker$Builder;
 	public static synthetic fun refines$default (Les/wiyarmir/circuit/CircuitModelChecker$Builder;Les/wiyarmir/circuit/CoreModelChecker;Ljava/lang/String;Lkotlin/jvm/functions/Function2;ILjava/lang/Object;)Les/wiyarmir/circuit/CircuitModelChecker$Builder;
+	public final fun requireAllActionsFired ()Les/wiyarmir/circuit/CircuitModelChecker$Builder;
 	public final fun timeout-LRDsOJo (J)Les/wiyarmir/circuit/CircuitModelChecker$Builder;
 }
 
@@ -254,7 +255,10 @@ public final class es/wiyarmir/circuit/ExplorationResult$Passed : es/wiyarmir/ci
 	public static final field $stable I
 	public fun <init> (IIIJI)V
 	public synthetic fun <init> (IIIJIILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (IIIJILjava/util/Map;)V
+	public synthetic fun <init> (IIIJILjava/util/Map;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun assertPassed ()Les/wiyarmir/circuit/ExplorationResult$Passed;
+	public final fun getActionCounts ()Ljava/util/Map;
 	public fun getCompleteOrderings ()I
 	public fun getDurationMs ()J
 	public fun getPrunedBranches ()I
@@ -400,6 +404,7 @@ public final class es/wiyarmir/circuit/SuspendModelChecker$Builder {
 	public final fun maxRuns (I)Les/wiyarmir/circuit/SuspendModelChecker$Builder;
 	public final fun refines (Les/wiyarmir/circuit/CoreModelChecker;Ljava/lang/String;Lkotlin/jvm/functions/Function1;)Les/wiyarmir/circuit/SuspendModelChecker$Builder;
 	public static synthetic fun refines$default (Les/wiyarmir/circuit/SuspendModelChecker$Builder;Les/wiyarmir/circuit/CoreModelChecker;Ljava/lang/String;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Les/wiyarmir/circuit/SuspendModelChecker$Builder;
+	public final fun requireAllActionsFired ()Les/wiyarmir/circuit/SuspendModelChecker$Builder;
 }
 
 public final class es/wiyarmir/circuit/SuspendModelChecker$Companion {

@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `.failOnPendingTimers()` on `CircuitModelChecker.Builder` and `SuspendModelChecker.Builder` to fail complete runs that finish with an uncancelled `delay` or `withTimeout` still pending on the virtual clock (catching forgotten `advanceTime` actions or leaked timers).
 - `List<TlaValue.Record>.dedupStuttering()` in `:formal-circuit-tla` for collapsing consecutive identical observations when bridging Level A `recordTrace` outputs into non-stuttering TLA+ specs.
 - `CoreModelChecker.Builder.deadlockFree(allowTerminal)` to catch reachable states with zero accepted transitions (`property = "deadlock-free"`).
+- `ExplorationResult.Passed.actionCounts` and `.requireAllActionsFired()` on `CircuitModelChecker.Builder` and `SuspendModelChecker.Builder` to report per-action firing counts and fail with `Uncovered` when a declared action never fires (catching dead `enabledWhen` guards).
 
 ### Fixed
 - `evaluateContractVerdict` and `TlcRunner.verifyContract` now require explicit `expectedWitnessInvariant` and either `expectedFaultProperty` or `expectFaultLiveness = true` so unrelated invariant failures cannot falsely pass a contract verdict.

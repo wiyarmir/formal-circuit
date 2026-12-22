@@ -26,6 +26,7 @@ public class SuspendModelChecker<Env> private constructor(
   private val coverageGoals: List<Pair<String, (Env) -> Boolean>>,
   private val refinements: List<Refinement<Env, *>>,
   private val failOnPendingTimers: Boolean,
+  private val requireAllActionsFired: Boolean,
   private val fingerprint: ((Env) -> Any?)?,
   private val maxRuns: Int?,
 ) {
@@ -58,6 +59,7 @@ public class SuspendModelChecker<Env> private constructor(
   )
 
   /** Builder for [SuspendModelChecker]. */
+  @Suppress("TooManyFunctions")
   public class Builder<Env>(private val env: (CoroutineScope) -> Env) {
     private val actions = mutableListOf<SuspendAction<Env>>()
     private val invariants = mutableListOf<Pair<String, (Env) -> Unit>>()
@@ -65,6 +67,7 @@ public class SuspendModelChecker<Env> private constructor(
     private val coverageGoals = mutableListOf<Pair<String, (Env) -> Boolean>>()
     private val refinements = mutableListOf<Refinement<Env, *>>()
     private var failOnPendingTimers = false
+    private var requireAllActionsFired = false
     private var fingerprint: ((Env) -> Any?)? = null
     private var maxRuns: Int? = null
 
@@ -162,6 +165,14 @@ public class SuspendModelChecker<Env> private constructor(
     }
 
     /**
+     * Returns [ExplorationResult.Uncovered] if any declared action label never fired across all
+     * explored prefixes (catching dead `enabledWhen` guards).
+     */
+    public fun requireAllActionsFired(): Builder<Env> = apply {
+      requireAllActionsFired = true
+    }
+
+    /**
      * Supplies a structural state fingerprint used to prune prefix branches that executed the same action
      * set and reached an equivalent [Env].
      */
@@ -194,6 +205,7 @@ public class SuspendModelChecker<Env> private constructor(
         coverageGoals = coverageGoals.toList(),
         refinements = refinements.toList(),
         failOnPendingTimers = failOnPendingTimers,
+        requireAllActionsFired = requireAllActionsFired,
         fingerprint = fingerprint,
         maxRuns = maxRuns,
       )
@@ -210,6 +222,8 @@ public class SuspendModelChecker<Env> private constructor(
       n = actions.size,
       deduplicate = fingerprint != null,
       maxRuns = maxRuns,
+      actionLabels = actions.map { it.label },
+      requireAllActionsFired = requireAllActionsFired,
       missingCoverage = { coverageGoals.map { it.first }.filter { it !in covered } },
     ) { prefix ->
       val outcome = run(prefix, covered)
