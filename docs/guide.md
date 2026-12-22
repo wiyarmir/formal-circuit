@@ -13,7 +13,7 @@ Neither level proves unrestricted correctness for all inputs. Each tells you exa
 
 ```kotlin
 dependencies {
-  testImplementation("es.wiyarmir.circuit:formal-circuit:0.4.0")
+  testImplementation("es.wiyarmir.circuit:formal-circuit:0.5.0")
 }
 ```
 
@@ -26,7 +26,7 @@ repositories {
 }
 
 dependencies {
-  testImplementation("es.wiyarmir.circuit:formal-circuit:0.4.0-SNAPSHOT")
+  testImplementation("es.wiyarmir.circuit:formal-circuit:0.6.0-SNAPSHOT")
 }
 
 // Optional while iterating on snapshots: bypass Gradle's 24h changing-module cache.

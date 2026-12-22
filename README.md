@@ -16,7 +16,7 @@ Published to Maven Central:
 
 ```kotlin
 dependencies {
-  testImplementation("es.wiyarmir.circuit:formal-circuit:0.4.0")
+  testImplementation("es.wiyarmir.circuit:formal-circuit:0.5.0")
 }
 ```
 
