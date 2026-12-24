@@ -269,6 +269,7 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
   private val setup: (suspend (Env) -> Unit)?,
   private val formatState: ((S) -> String)?,
   private val failOnPendingTimers: Boolean,
+  private val noNavigationAfterLeave: List<(Env) -> RecordingNavigator>,
   private val requireAllActionsFired: Boolean,
   private val timeout: Duration,
   private val fingerprint: ((Env, S?) -> Any?)?,
@@ -317,6 +318,7 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
     private var setup: (suspend (Env) -> Unit)? = null
     private var formatState: ((S) -> String)? = null
     private var failOnPendingTimers = false
+    private val noNavigationAfterLeave = mutableListOf<(Env) -> RecordingNavigator>()
     private var requireAllActionsFired = false
     private var timeout = 10.seconds
     private var fingerprint: ((Env, S?) -> Any?)? = null
@@ -352,6 +354,25 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
       val labels = if (repeat == 1) listOf(label) else (1..repeat).map { "$label#$it" }
       labels.forEach { l -> require(actions.none { it.label == l }) { "duplicate action label $l" } }
       labels.forEach { l -> actions += Action(l, run, enabledWhen = enabledWhen) }
+    }
+
+    /**
+     * Registers an action enabled only when the settled state is [SubState] and [enabledWhen] passes.
+     * Both [enabledWhen] and [run] receive the typed state. [maxFirings] uses [action]'s repeat bounds
+     * and numbered labels; an explicit replay of this action on the wrong subtype fails.
+     */
+    public inline fun <reified SubState : S> actionOnState(
+      label: String,
+      maxFirings: Int = 1,
+      crossinline enabledWhen: (env: Env, state: SubState) -> Boolean = { _, _ -> true },
+      crossinline run: suspend (env: Env, state: SubState) -> Unit,
+    ): Builder<Env, S> = action(
+      label,
+      repeat = maxFirings,
+      enabledWhen = { env, state -> state is SubState && enabledWhen(env, state) },
+    ) { env, state ->
+      require(state is SubState) { "action '$label' requires state ${SubState::class.simpleName}" }
+      run(env, state)
     }
 
     /** Registers a safety invariant checked on every emitted state and after every action. */
@@ -475,6 +496,14 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
     }
 
     /**
+     * Checks that the per-run [navigator] records no new calls from the first [leaveScreen] action
+     * onward, including cancellation and [leaveScreen]'s callback. Requires a [leaveScreen] action.
+     */
+    public fun assertNoNavigationAfterLeave(navigator: (Env) -> RecordingNavigator): Builder<Env, S> = apply {
+      noNavigationAfterLeave += navigator
+    }
+
+    /**
      * Supplies a structural state fingerprint (immutable value without lambdas) used to prune prefix
      * branches that executed the same action set and reached an equivalent `(Env, State)`.
      *
@@ -577,6 +606,9 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
       require(fingerprint == null || !failOnPendingTimers) {
         "fingerprint pruning cannot be combined with failOnPendingTimers"
       }
+      require(noNavigationAfterLeave.isEmpty() || actions.any { it.leavesScreen }) {
+        "assertNoNavigationAfterLeave requires a leaveScreen action"
+      }
       return CircuitModelChecker(
         env = env,
         presenter = presenter,
@@ -589,6 +621,7 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
         setup = setup,
         formatState = formatState,
         failOnPendingTimers = failOnPendingTimers,
+        noNavigationAfterLeave = noNavigationAfterLeave.toList(),
         requireAllActionsFired = requireAllActionsFired,
         timeout = timeout,
         fingerprint = fingerprint,
@@ -690,6 +723,7 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
     var scope = CoroutineScope(dispatcher + screen + exceptionHandler)
     var retaining = false
     var leftScreen = false
+    var navigationAtLeave: List<Pair<RecordingNavigator, Int>> = emptyList()
     var retainedRegistry = RetainedStateRegistry(CanRetainChecker { retaining })
     var saveableRegistry = SaveableStateRegistry(restoredValues = null, canBeSaved = { true })
     try {
@@ -737,6 +771,11 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
       fun settleAndCheck(record: Boolean = true) {
         settle(dispatcher) { violation != null }
         violation?.let { throw it }
+        for ((navigator, eventCount) in navigationAtLeave) {
+          navigator.events.getOrNull(eventCount)?.let { event ->
+            throw PropertyViolation("no navigation after leave", AssertionError("recorded $event"))
+          }
+        }
         history.lastOrNull()?.let { s ->
           checkAll(s) // side effects may change Env without a new state
           if (record) onSettled?.invoke(e, s)
@@ -833,6 +872,12 @@ public class CircuitModelChecker<Env, S : CircuitUiState> private constructor(
           else -> {
             lastStepExecuted = true
             if (step.leavesScreen) {
+              if (!leftScreen) {
+                navigationAtLeave = noNavigationAfterLeave.map { selector ->
+                  val nav = selector(e)
+                  nav to nav.events.size
+                }
+              }
               retaining = false
               leftScreen = true
               screen.cancel()

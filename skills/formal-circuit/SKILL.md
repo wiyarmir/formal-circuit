@@ -19,7 +19,7 @@ Describe every passing check as **checked at bounds**. Name the property, the de
 
 1. Put all mutable fakes in a fresh per-run `Env`:
    - Use `DeferredCall<E, A>` for Arrow `Either`-returning suspend calls (`call.await()`, `call.succeed(v)`, `call.fail(e)`).
-   - Use `RecordingNavigator` instead of channel-backed `FakeNavigator` so navigation never blocks or fails on unconsumed events.
+   - Use `RecordingNavigator` instead of channel-backed `FakeNavigator` so navigation never blocks or fails on unconsumed events. On `0.6.0-SNAPSHOT`, inspect ordered `navigator.events` and use `RecordingEventSink<E>()` as a callable fake with its own `.events` log.
    - Use `enabledWhen = { env, state -> ... }` on reply/follow-up actions so unreachable orderings are skipped (e.g. replying only after `call.invocations > 0`).
    - Use `.action("Tap", repeat = 2) { ... }` for double-taps/retries.
    - Use `.advanceTime("Expire", 30.seconds)` for deterministic `delay()` / `withTimeout()` interleavings (whole-millisecond precision; incompatible with `fingerprint`).
@@ -27,11 +27,12 @@ Describe every passing check as **checked at bounds**. Name the property, the de
    - Use `.formatState { ... }` to format `Env` or large presenter `State` concisely in counterexamples (default truncates at 500 chars).
    - Use `.continueOnViolation(maxViolations)` when you want the shortest failure per distinct violated property in `Violated.allFailures` instead of stopping at the first violation.
    - For `CircuitModelChecker`:
+     - On `0.6.0-SNAPSHOT`, use `.actionOnState<Ready>("Tap", maxFirings = 2) { _, state -> ... }` in place of state casts and subtype guards.
      - Use `.recreateScreen { env, state -> ... }` (or `{ env -> ... }`) to simulate configuration changes (`rememberRetained` and `rememberSaveable` survive while plain `remember` resets and `LaunchedEffect` restarts).
      - Use `.processDeath { env, state -> ... }` to simulate Android process death (`rememberSaveable` survives while `rememberRetained` and plain `remember` reset).
      - Use `.provideLocals { listOf(LocalLifecycleOwner provides it.owner) }` for presenters using `LifecycleStartEffect` or custom `CompositionLocal`s (do not override managed `LocalRetainedStateRegistry` or `LocalSaveableStateRegistry`).
      - Use `CircuitModelChecker.forPresenterWithDispatcher(::Env, ::presenter)` when a presenter injects an IO `CoroutineDispatcher` or external `CoroutineScope` that should run on the checker's virtual clock.
-     - Use `.leaveScreen { it.leftScreen = true }` to test permanent disposal and post-leave stale callbacks.
+     - Use `.leaveScreen { it.leftScreen = true }` to test permanent disposal and post-leave stale callbacks. On `0.6.0-SNAPSHOT`, add `.assertNoNavigationAfterLeave { it.navigator }` to catch navigation during cancellation or in later modeled steps.
 2. **Prevent vacuous passes:** declare `.cover("reached confirmation") { env, state -> ... }` and `.requireAllActionsFired()` (both return `ExplorationResult.Uncovered` if unreached/unfired; `Passed.actionCounts` reports per-action counts), and assert per-ordering outcomes in `.eventually(...)`. Use `.failOnPendingTimers()` (and `.failOnPendingActions()` on `SuspendModelChecker`) to catch forgotten `advanceTime` steps, leaked timers, or stranded driver jobs.
 3. **Link real code to a pure spec:** attach `.refines(coreSpec) { env, state -> absState }` to enforce TLA+-style stuttering refinement on every emitted/settled state.
 4. Call `.check().assertPassed()` (or `.toEither().bind()` inside Arrow `either { ... }`) — fails on `Violated`, `Truncated`, and `Uncovered`.

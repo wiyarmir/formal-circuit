@@ -41,6 +41,8 @@ println(checker.check())
 // @Test fun replay() = checker.replay("Price(100)", "Tap#1", "Price(105)", "OrderReturns")
 ```
 
+The `0.6.0-SNAPSHOT` adds `.actionOnState<Ready>("Tap") { _, state -> ... }` for typed actions, ordered event logs with `RecordingNavigator.events` and `RecordingEventSink`, and `.leaveScreen().assertNoNavigationAfterLeave { it.navigator }` for post-leave navigation checks.
+
 ## Documentation
 
 - [10-Minute Getting Started Guide](docs/guide.md) — modeling inputs, virtual time, screen recreation, Arrow `Raise` core checking, and limits.

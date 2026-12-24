@@ -51,7 +51,9 @@ class TestDoublesTest {
     val detail = DummyScreen("detail")
     val login = DummyScreen("login")
     val nav = RecordingNavigator(home)
+    val events = nav.events
 
+    assertTrue(events.isEmpty())
     assertEquals(home, nav.peek())
     assertEquals(listOf(home), nav.peekBackStack())
 
@@ -66,7 +68,8 @@ class TestDoublesTest {
     assertEquals(listOf<PopResult?>(DummyResult(true)), nav.pops)
 
     nav.goTo(detail)
-    val old = nav.resetRoot(login, Navigator.StateOptions.Default)
+    val options = Navigator.StateOptions.SaveAndRestore
+    val old = nav.resetRoot(login, options)
     assertEquals(listOf(detail, home), old)
     assertEquals(login, nav.peek())
     assertEquals(listOf(login), nav.resetRoots)
@@ -74,6 +77,32 @@ class TestDoublesTest {
     assertEquals(login, nav.pop())
     assertNull(nav.peek())
     assertNull(nav.pop())
+    assertEquals(
+      listOf(
+        NavEvent.GoTo(detail),
+        NavEvent.Pop(DummyResult(true)),
+        NavEvent.GoTo(detail),
+        NavEvent.ResetRoot(login, options),
+        NavEvent.Pop(null),
+        NavEvent.Pop(null),
+      ),
+      events,
+    )
+  }
+
+  @Test
+  fun `RecordingEventSink can replace a state callback and records events in order`() {
+    val recorder = RecordingEventSink<String?>()
+    val eventSink: (String?) -> Unit = recorder
+    val events = recorder.events
+    assertTrue(events.isEmpty())
+
+    eventSink("tap")
+    eventSink(null)
+    eventSink("tap")
+
+    assertEquals(listOf("tap", null, "tap"), events)
+    assertTrue(RecordingEventSink<String?>().events.isEmpty())
   }
 
   @Test
