@@ -8,6 +8,7 @@ import com.slack.circuit.runtime.navigation.NavStackList
 import com.slack.circuit.runtime.screen.PopResult
 import com.slack.circuit.runtime.screen.Screen
 import kotlinx.coroutines.CompletableDeferred
+import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -45,19 +46,53 @@ public class DeferredCall<E, A> {
   public fun complete(result: Either<E, A>): Boolean = deferred.complete(result)
 }
 
+/** Synchronous, callable test sink that records each event it receives. */
+public class RecordingEventSink<E> : (E) -> Unit {
+  private val recordedEvents = mutableListOf<E>()
+
+  /** Live read-only view of the received events in call order. */
+  public val events: List<E> = Collections.unmodifiableList(recordedEvents)
+
+  /** Appends [event] to [events]. */
+  @Suppress("NoUnitReturn")
+  public override fun invoke(event: E): Unit {
+    recordedEvents += event
+  }
+}
+
+/** A call recorded by [RecordingNavigator]. */
+public sealed interface NavEvent {
+  /** A [Navigator.goTo] call with [screen] as the destination. */
+  public data class GoTo(public val screen: Screen) : NavEvent
+
+  /** A [Navigator.pop] call with an optional [result], even if the stack was empty. */
+  public data class Pop(public val result: PopResult?) : NavEvent
+
+  /** A [Navigator.resetRoot] call with [newRoot] and the requested [options]. */
+  public data class ResetRoot(
+    public val newRoot: Screen,
+    public val options: Navigator.StateOptions = Navigator.StateOptions.Default,
+  ) : NavEvent
+}
+
 /**
  * Synchronous, non-suspending [Navigator] for [CircuitModelChecker] environments.
  *
  * Records every [goTo], [pop], and [resetRoot] call without channel backpressure, and maintains an
  * in-memory back stack so presenters that inspect [peek] or [peekBackStack] see consistent state.
- * [resetRoot] ignores [Navigator.StateOptions], history traversal ([forward]/[backward]) is unsupported
- * (always returns `false`), and [peekNavStack] returns `null`.
+ * [resetRoot] records [Navigator.StateOptions] without applying them, history traversal
+ * ([forward]/[backward]) is unsupported (always returns `false`), and [peekNavStack] returns `null`.
  */
 public class RecordingNavigator(initialScreen: Screen? = null) : Navigator {
   private val stack = ArrayDeque<Screen>().apply { if (initialScreen != null) addLast(initialScreen) }
   private val recordedGoTos = mutableListOf<Screen>()
   private val recordedPops = mutableListOf<PopResult?>()
   private val recordedResetRoots = mutableListOf<Screen>()
+  private val recordedEvents = RecordingEventSink<NavEvent>()
+
+  /** Live read-only view of [goTo], [pop], and [resetRoot] calls in their combined call order. */
+  public val events: List<NavEvent>
+    get() = recordedEvents.events
 
   /** Screens passed to [goTo], in call order. */
   public val goTos: List<Screen>
@@ -72,6 +107,7 @@ public class RecordingNavigator(initialScreen: Screen? = null) : Navigator {
     get() = recordedResetRoots
 
   override fun goTo(screen: Screen): Boolean {
+    recordedEvents(NavEvent.GoTo(screen))
     recordedGoTos += screen
     stack.addLast(screen)
     return true
@@ -82,11 +118,13 @@ public class RecordingNavigator(initialScreen: Screen? = null) : Navigator {
   override fun backward(): Boolean = false
 
   override fun pop(result: PopResult?): Screen? {
+    recordedEvents(NavEvent.Pop(result))
     recordedPops += result
     return if (stack.isEmpty()) null else stack.removeLast()
   }
 
   override fun resetRoot(newRoot: Screen, options: Navigator.StateOptions): List<Screen> {
+    recordedEvents(NavEvent.ResetRoot(newRoot, options))
     recordedResetRoots += newRoot
     val old = peekBackStack()
     stack.clear()

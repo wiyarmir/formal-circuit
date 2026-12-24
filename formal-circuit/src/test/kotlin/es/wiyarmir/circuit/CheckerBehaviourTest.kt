@@ -4,11 +4,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.slack.circuit.runtime.CircuitUiState
 import com.slack.circuit.runtime.presenter.Presenter
+import com.slack.circuit.runtime.screen.Screen
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
@@ -21,6 +24,13 @@ import kotlin.time.Duration.Companion.seconds
 
 class CheckerBehaviourTest {
   data class Count(val n: Int, val sink: () -> Unit = {}) : CircuitUiState
+
+  private sealed interface ActionState : CircuitUiState {
+    data object Loading : ActionState
+    data class Ready(val amount: Int) : ActionState
+  }
+
+  private data object Destination : Screen
 
   class Env {
     val go = CompletableDeferred<Unit>()
@@ -124,6 +134,45 @@ class CheckerBehaviourTest {
   }
 
   @Test
+  fun `actionOnState filters by subtype and typed guard and honors maxFirings`() {
+    class TapEnv {
+      var ready by mutableStateOf(false)
+      var unlocked = false
+      val taps = RecordingEventSink<Int>()
+    }
+
+    fun checker(maxFirings: Int) = CircuitModelChecker.forPresenter(::TapEnv) { env ->
+      object : Presenter<ActionState> {
+        @Composable
+        override fun present(): ActionState = if (env.ready) ActionState.Ready(42) else ActionState.Loading
+      }
+    }
+      .action("Load") { env, _ -> env.ready = true }
+      .action("Unlock", enabledWhen = { _, state -> state is ActionState.Ready }) { env, _ -> env.unlocked = true }
+      .actionOnState<ActionState.Ready>(
+        "Tap",
+        maxFirings,
+        enabledWhen = { env, state -> env.unlocked && state.amount > 0 },
+      ) { env, state -> env.taps(state.amount) }
+      .invariant("one unlocked tap") { env, _ ->
+        if (env.taps.events.isNotEmpty()) {
+          assertTrue(env.unlocked)
+          assertEquals(listOf(42), env.taps.events)
+        }
+      }
+      .requireAllActionsFired()
+      .build()
+
+    val singleTap = checker(maxFirings = 1)
+    assertEquals(mapOf("Load" to 1, "Unlock" to 1, "Tap" to 1), singleTap.check().assertPassed().actionCounts)
+    assertFailsWith<IllegalArgumentException> { singleTap.replay("Tap") }
+
+    val failure = assertIs<ExplorationResult.Violated<*>>(checker(maxFirings = 2).check()).failure
+    assertEquals("one unlocked tap", failure.property)
+    assertEquals(listOf("Load", "Unlock", "Tap#1", "Tap#2"), failure.trace)
+  }
+
+  @Test
   fun `maxRuns truncates exploration and assertPassed rejects truncation`() {
     val result = SuspendModelChecker.forCode { Unit }
       .action("Step", repeat = 4) { }
@@ -202,6 +251,91 @@ class CheckerBehaviourTest {
       .check()
     val failure = assertIs<ExplorationResult.Violated<*>>(failedLeave).failure
     assertEquals(listOf("Leave"), failure.trace)
+  }
+
+  @Test
+  fun `assertNoNavigationAfterLeave allows earlier events but catches stale callbacks`() {
+    class NavEnv {
+      val navigator = RecordingNavigator(Destination)
+      var left = false
+    }
+
+    fun checker(broken: Boolean) = CircuitModelChecker.forPresenter(::NavEnv) { env ->
+      object : Presenter<Count> {
+        @Composable
+        override fun present(): Count = Count(0) {
+          if (!env.left || broken) env.navigator.pop()
+        }
+      }
+    }
+      .assertNoNavigationAfterLeave(NavEnv::navigator)
+      .action("Tap") { _, state -> state.sink() }
+      .leaveScreen { it.left = true }
+      .requireAllActionsFired()
+      .build()
+
+    val safe = checker(broken = false)
+    safe.check().assertPassed()
+    assertEquals(
+      listOf(emptyList(), listOf(NavEvent.Pop(null)), listOf(NavEvent.Pop(null))),
+      safe.recordTrace("Tap", "LeaveScreen") { env, _ -> env.navigator.events.toList() },
+    )
+
+    val broken = checker(broken = true)
+    val failure = assertIs<ExplorationResult.Violated<*>>(broken.check()).failure
+    assertEquals("no navigation after leave", failure.property)
+    assertEquals(listOf("LeaveScreen", "Tap"), failure.trace)
+    assertEquals(failure.property, assertFailsWith<PropertyViolation> { broken.replay("LeaveScreen", "Tap") }.property)
+  }
+
+  @Test
+  fun `assertNoNavigationAfterLeave observes cancellation on the leave step`() {
+    val builder = CircuitModelChecker.forPresenter({ RecordingNavigator() }) { navigator ->
+      object : Presenter<Count> {
+        @Composable
+        override fun present(): Count {
+          LaunchedEffect(Unit) {
+            try {
+              awaitCancellation()
+            } finally {
+              navigator.goTo(Destination)
+            }
+          }
+          return Count(0)
+        }
+      }
+    }.assertNoNavigationAfterLeave { it }
+    assertFailsWith<IllegalArgumentException> { builder.build() }
+
+    val failure = assertIs<ExplorationResult.Violated<*>>(builder.leaveScreen("Exit").build().check()).failure
+    assertEquals("no navigation after leave", failure.property)
+    assertEquals(listOf("Exit"), failure.trace)
+  }
+
+  @Test
+  fun `assertNoNavigationAfterLeave checks all registered navigators and survives recreateScreen`() {
+    class MultiNavEnv {
+      val primary = RecordingNavigator(Destination)
+      val secondary = RecordingNavigator(Destination)
+    }
+
+    val checker = CircuitModelChecker.forPresenter(::MultiNavEnv) { env ->
+      object : Presenter<Count> {
+        @Composable
+        override fun present(): Count = Count(0) { env.primary.pop() }
+      }
+    }
+      .assertNoNavigationAfterLeave(MultiNavEnv::primary)
+      .assertNoNavigationAfterLeave(MultiNavEnv::secondary)
+      .action("Tap") { _, state -> state.sink() }
+      .recreateScreen()
+      .leaveScreen("LeaveA")
+      .leaveScreen("LeaveB")
+      .build()
+
+    val failure = assertIs<ExplorationResult.Violated<*>>(checker.check()).failure
+    assertEquals("no navigation after leave", failure.property)
+    assertFailsWith<PropertyViolation> { checker.replay("RecreateScreen", "LeaveA", "Tap") }
   }
 
   @Test
